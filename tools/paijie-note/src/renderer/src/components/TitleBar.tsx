@@ -3,6 +3,7 @@ import {
   Columns2,
   Droplets,
   FileText,
+  HelpCircle,
   Maximize2,
   Minimize2,
   Minus,
@@ -29,6 +30,7 @@ interface TitleBarProps {
   onToggleAlwaysOnTop: () => void
   onOpacityChange: (value: number) => void
   onToggleTheme: () => void
+  onOpenHelp: () => void
   onMinimize: () => void
   onToggleMaximize: () => void
   onClose: () => void
@@ -48,6 +50,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   onToggleAlwaysOnTop,
   onOpacityChange,
   onToggleTheme,
+  onOpenHelp,
   onMinimize,
   onToggleMaximize,
   onClose
@@ -210,6 +213,16 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           className="p-1.5 rounded-md text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800 transition-colors"
         >
           {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+        </button>
+
+        {/* Quick Start & Shortcuts Help */}
+        <button
+          type="button"
+          onClick={onOpenHelp}
+          title="快速上手与快捷键 (F1)"
+          className="p-1.5 rounded-md text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800 transition-colors"
+        >
+          <HelpCircle className="w-3.5 h-3.5" />
         </button>
 
         {/* Custom Windows/Linux Window Buttons */}

@@ -12,6 +12,7 @@ import { ActionBar } from './components/ActionBar'
 import { MarkdownEditor, type MarkdownEditorHandle } from './components/MarkdownEditor'
 import { MindMapView, type MindMapViewHandle } from './components/MindMapView'
 import { StatusBar } from './components/StatusBar'
+import { HelpModal } from './components/HelpModal'
 import { markdownToMindData } from './lib/markdownMindmap'
 import { DEFAULT_WELCOME_NOTE } from './lib/defaultNote'
 
@@ -47,6 +48,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [isDraggingFile, setIsDraggingFile] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
   const [externalUpdate, setExternalUpdate] = useState<{
     filePath: string
     content: string
@@ -179,6 +181,21 @@ export default function App() {
     window.paijieAPI.saveDraft(starter)
   }, [filePath, isDirty])
 
+  const handleLoadWelcomeNote = useCallback(() => {
+    if (isDirty && filePath) {
+      const confirmed = window.confirm('当前文件有未保存的修改，确定载入快速上手示例笔记吗？')
+      if (!confirmed) return
+    }
+    setFilePath(null)
+    setContent(DEFAULT_WELCOME_NOTE)
+    setSavedContent(DEFAULT_WELCOME_NOTE)
+    setExternalUpdate(null)
+    setHelpOpen(false)
+    window.paijieAPI.updateSettings({ lastFilePath: null })
+    window.paijieAPI.saveDraft(DEFAULT_WELCOME_NOTE)
+    flashSaved('已载入快速上手示例')
+  }, [filePath, isDirty, flashSaved])
+
   const handleOpenFileDialog = useCallback(async () => {
     if (isDirty && filePath) {
       const confirmed = window.confirm('当前文件有未保存的修改，是否放弃修改并打开其他文件？')
@@ -274,17 +291,26 @@ export default function App() {
       else if (cmd === 'save-file') handleSave()
       else if (cmd === 'save-file-as') handleSaveAs()
       else if (cmd === 'toggle-mode') handleToggleModeCycle()
+      else if (cmd === 'open-help') setHelpOpen(true)
     })
   }, [handleNewFile, handleOpenFileDialog, handleSave, handleSaveAs, handleToggleModeCycle])
 
   // Renderer keyboard shortcuts (works uniformly on Windows Ctrl and macOS Cmd)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F1') {
+        e.preventDefault()
+        setHelpOpen((v) => !v)
+        return
+      }
       const mod = e.metaKey || e.ctrlKey
       if (!mod) return
       const key = e.key.toLowerCase()
 
-      if (key === 's' && e.shiftKey) {
+      if (key === '/') {
+        e.preventDefault()
+        setHelpOpen((v) => !v)
+      } else if (key === 's' && e.shiftKey) {
         e.preventDefault()
         handleSaveAs()
       } else if (key === 's') {
@@ -401,6 +427,7 @@ export default function App() {
           setTheme(next)
           window.paijieAPI.updateSettings({ theme: next })
         }}
+        onOpenHelp={() => setHelpOpen(true)}
         onMinimize={() => window.paijieAPI.minimizeWindow()}
         onToggleMaximize={() => window.paijieAPI.toggleMaximizeWindow()}
         onClose={() => window.paijieAPI.closeWindow()}
@@ -550,6 +577,14 @@ export default function App() {
           {toast}
         </div>
       )}
+
+      <HelpModal
+        open={helpOpen}
+        platform={windowState.platform}
+        onClose={() => setHelpOpen(false)}
+        onLoadWelcomeNote={handleLoadWelcomeNote}
+        onOpenExternal={(url) => window.paijieAPI.openExternal(url)}
+      />
     </div>
   )
 }

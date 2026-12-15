@@ -2,7 +2,7 @@
 
 > 一款可固定在桌面最上层（Always on Top）的轻量级本地笔记软件，支持 **Markdown** 与 **思维导图** 双向切换编辑，兼容 **Windows** 与 **macOS** 双平台。
 
-- **当前版本**：`v0.1.0`
+- **当前版本**：`v0.1.1`
 - **支持平台**：Windows (x64) · macOS (Apple Silicon `arm64` & Intel `x64`)
 - **技术栈**：Electron + React + TypeScript + CodeMirror 6 + Mind Elixir + Tailwind CSS
 
@@ -31,6 +31,7 @@
 | :--- | :--- | :--- |
 | 全局呼出 / 隐藏窗口 | `Ctrl + Alt + P` | `⌘ + ⌥ + P` |
 | 切换窗口置顶 | `Ctrl + Shift + T` | `⌘ + ⇧ + T` |
+| 打开 / 关闭快速上手与快捷键 | `F1` 或 `Ctrl + /` | `F1` 或 `⌘ + /` |
 | 切换 Markdown / 思维导图 | `Ctrl + M` | `⌘ + M` |
 | Markdown / 导图 / 双栏视图 | `Ctrl + 1 / 2 / 3` | `⌘ + 1 / 2 / 3` |
 | 新建 / 打开 / 保存 / 另存为 | `Ctrl + N / O / S / Shift+S` | `⌘ + N / O / S / ⇧+S` |

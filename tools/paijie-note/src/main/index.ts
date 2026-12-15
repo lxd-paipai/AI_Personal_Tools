@@ -159,6 +159,15 @@ function updateTrayMenu(): void {
         mainWindow.webContents.send('menu:command', 'open-file')
       }
     },
+    {
+      label: '快速上手与快捷键',
+      click: () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return
+        mainWindow.show()
+        mainWindow.focus()
+        mainWindow.webContents.send('menu:command', 'open-help')
+      }
+    },
     { type: 'separator' },
     {
       label: '退出派捷笔记',
@@ -268,6 +277,15 @@ function setupApplicationMenu(): void {
         },
         { type: 'separator' },
         { role: 'toggleDevTools', label: '开发者工具' }
+      ]
+    },
+    {
+      label: '帮助',
+      submenu: [
+        {
+          label: '快速上手与快捷键',
+          click: () => sendCmd('open-help')
+        }
       ]
     }
   ]
