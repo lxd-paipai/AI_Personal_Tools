@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import MindElixir, { type MindElixirInstance, type NodeObj, type Theme } from 'mind-elixir'
 import { Crosshair, FileText, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { MindMapDirection, ThemeMode } from '@shared/types'
@@ -84,12 +84,55 @@ const MUTATION_OPS = new Set([
   'reshapeNode'
 ])
 
+const MINDMAP_FORWARD_KEYS = new Set([
+  'Tab',
+  'Enter',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Delete',
+  'Backspace',
+  'PageUp',
+  'PageDown'
+])
+
+const MINDMAP_MOD_KEYS = new Set([
+  'c',
+  'x',
+  'v',
+  'z',
+  'y',
+  '+',
+  '=',
+  '-',
+  '0',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp'
+])
+
+function placeCaretAtEnd(el: HTMLElement): void {
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  range.collapse(false)
+  const sel = window.getSelection()
+  if (sel) {
+    sel.removeAllRanges()
+    sel.addRange(range)
+  }
+}
+
 export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
   ({ markdown, fallbackRootTitle, direction, theme, surfaceAlpha, onMarkdownChange }, ref) => {
+    const wrapperRef = useRef<HTMLDivElement>(null)
     const containerRef = useRef<HTMLDivElement>(null)
+    const imeProxyRef = useRef<HTMLInputElement>(null)
     const mindRef = useRef<MindElixirInstance | null>(null)
     const metaByIdRef = useRef<Map<string, NodeMarkdownMeta>>(new Map())
     const lastEmittedMdRef = useRef<string | null>(null)
+    const isProxyComposingRef = useRef(false)
+    const noteDrawerOpenRef = useRef(false)
     const onChangeRef = useRef(onMarkdownChange)
     onChangeRef.current = onMarkdownChange
 
@@ -97,15 +140,136 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
     const [noteDrawerOpen, setNoteDrawerOpen] = useState(false)
     const [noteDraft, setNoteDraft] = useState('')
     const [scaleValue, setScaleValue] = useState(1)
+    const [proxyStyle, setProxyStyle] = useState<React.CSSProperties>({
+      left: 0,
+      top: 0,
+      width: 4,
+      height: 24,
+      opacity: 0
+    })
 
-    const syncMindToMarkdown = () => {
+    noteDrawerOpenRef.current = noteDrawerOpen
+
+    const syncMindToMarkdown = useCallback(() => {
       const mind = mindRef.current
       if (!mind) return
       const data = mind.getData()
       const nextMd = mindDataToMarkdown(data, metaByIdRef.current)
       lastEmittedMdRef.current = nextMd
       onChangeRef.current(nextMd)
-    }
+    }, [])
+
+    /**
+     * Attach IME-safe Enter/Tab protection and Escape-to-cancel on MindElixir's #input-box.
+     */
+    const enhanceActiveInputBox = useCallback((originalTopic?: string) => {
+      const mind = mindRef.current
+      if (!mind) return
+      const inputBox = mind.el.querySelector('#input-box') as HTMLElement | null
+      if (!inputBox || inputBox.dataset.pjEnhanced === '1') return
+      inputBox.dataset.pjEnhanced = '1'
+
+      const fallbackOriginal = originalTopic ?? inputBox.textContent ?? ''
+      let isInputBoxComposing = false
+
+      inputBox.addEventListener('compositionstart', () => {
+        isInputBoxComposing = true
+      })
+      inputBox.addEventListener('compositionend', () => {
+        isInputBoxComposing = false
+      })
+      inputBox.addEventListener(
+        'keydown',
+        (ev) => {
+          // Guard MindElixir's Enter/Tab handler from prematurely closing #input-box during CJK IME
+          if (isInputBoxComposing || ev.isComposing || ev.keyCode === 229 || ev.key === 'Process') {
+            ev.stopImmediatePropagation()
+            return
+          }
+          if (ev.key === 'Escape') {
+            ev.preventDefault()
+            ev.stopImmediatePropagation()
+            inputBox.textContent = fallbackOriginal
+            inputBox.blur()
+            mind.map.focus()
+          }
+        },
+        true
+      )
+    }, [])
+
+    /**
+     * Position the hidden IME proxy directly over the currently selected node so OS IME candidate
+     * windows align right below the node, and focus it so Windows/macOS IME stays enabled.
+     */
+    const positionAndFocusProxy = useCallback((shouldFocus = true) => {
+      const mind = mindRef.current
+      const wrapper = wrapperRef.current
+      const proxy = imeProxyRef.current
+      if (!mind || !wrapper || !proxy || noteDrawerOpenRef.current) return
+      if (mind.el.querySelector('#input-box')) return
+
+      const nodeEl = mind.currentNode
+      if (!nodeEl) return
+
+      const wrapRect = wrapper.getBoundingClientRect()
+      const nodeRect = nodeEl.getBoundingClientRect()
+      const computed = window.getComputedStyle(nodeEl)
+
+      setProxyStyle({
+        left: Math.max(0, nodeRect.left - wrapRect.left),
+        top: Math.max(0, nodeRect.top - wrapRect.top),
+        minWidth: Math.max(40, nodeRect.width),
+        height: Math.max(24, nodeRect.height),
+        font: computed.font,
+        padding: computed.padding,
+        color: computed.color,
+        backgroundColor:
+          computed.backgroundColor && computed.backgroundColor !== 'rgba(0, 0, 0, 0)'
+            ? computed.backgroundColor
+            : theme === 'dark'
+              ? '#1e293b'
+              : '#ffffff',
+        borderRadius: computed.borderRadius || '6px',
+        opacity: isProxyComposingRef.current ? 1 : 0
+      })
+
+      if (shouldFocus) {
+        const active = document.activeElement
+        // Never steal focus from the Markdown editor (CodeMirror) or dialogs/drawers
+        const isInExternalEditor =
+          active instanceof HTMLElement &&
+          active !== document.body &&
+          active !== mind.map &&
+          !wrapper.contains(active)
+        if (!isInExternalEditor) {
+          proxy.value = ''
+          proxy.focus({ preventScroll: true })
+        }
+      }
+    }, [theme])
+
+    /**
+     * Begin inline editing on the currently selected node, optionally replacing existing text
+     * with freshly typed characters (direct type-to-edit).
+     */
+    const beginNodeEdit = useCallback(
+      (initialText?: string) => {
+        const mind = mindRef.current
+        if (!mind || !mind.currentNode) return
+        const originalTopic = mind.currentNode.nodeObj?.topic ?? ''
+        mind.beginEdit(mind.currentNode)
+        const inputBox = mind.el.querySelector('#input-box') as HTMLElement | null
+        if (inputBox) {
+          enhanceActiveInputBox(originalTopic)
+          if (initialText !== undefined) {
+            inputBox.textContent = initialText
+            placeCaretAtEnd(inputBox)
+          }
+        }
+      },
+      [enhanceActiveInputBox]
+    )
 
     useImperativeHandle(ref, () => ({
       centerMap: () => {
@@ -164,9 +328,40 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
       }, 60)
 
       mind.bus.addListener('operation', (op) => {
+        if (op.name === 'beginEdit') {
+          enhanceActiveInputBox(op.obj?.topic)
+          return
+        }
         if (MUTATION_OPS.has(op.name)) {
           syncMindToMarkdown()
         }
+        if (op.name === 'finishEdit') {
+          setTimeout(() => {
+            if (mindRef.current?.currentNode && !mindRef.current.el.querySelector('#input-box')) {
+              positionAndFocusProxy(true)
+            }
+          }, 0)
+        }
+      })
+
+      mind.bus.addListener('selectNode', (node: NodeObj) => {
+        if (!node) return
+        setSelectedNode({ id: node.id, topic: node.topic })
+        setNoteDraft(metaByIdRef.current.get(node.id)?.body || '')
+        setTimeout(() => {
+          positionAndFocusProxy(true)
+        }, 0)
+      })
+
+      mind.bus.addListener('selectNewNode', (node: NodeObj) => {
+        if (!node) return
+        setSelectedNode({ id: node.id, topic: node.topic })
+        setNoteDraft(metaByIdRef.current.get(node.id)?.body || '')
+      })
+
+      mind.bus.addListener('unselectNode', () => {
+        setSelectedNode(null)
+        setNoteDrawerOpen(false)
       })
 
       mind.bus.addListener('selectNodes', (nodes: NodeObj[]) => {
@@ -174,6 +369,9 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
           const node = nodes[0]
           setSelectedNode({ id: node.id, topic: node.topic })
           setNoteDraft(metaByIdRef.current.get(node.id)?.body || '')
+          setTimeout(() => {
+            positionAndFocusProxy(true)
+          }, 0)
         } else {
           setSelectedNode(null)
           setNoteDrawerOpen(false)
@@ -181,15 +379,38 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
       })
 
       mind.bus.addListener('unselectNodes', () => {
-        setSelectedNode(null)
-        setNoteDrawerOpen(false)
+        if (!mind.currentNode) {
+          setSelectedNode(null)
+          setNoteDrawerOpen(false)
+        }
       })
 
       mind.bus.addListener('scale', (s: number) => {
         setScaleValue(Math.round(s * 100) / 100)
       })
 
+      // Also support direct typing if focus ever lands directly on mind.map
+      const handleMapKeyDownCapture = (ev: KeyboardEvent) => {
+        if (ev.target !== mind.map || !mind.currentNode || mind.el.querySelector('#input-box')) {
+          return
+        }
+        if (ev.ctrlKey || ev.metaKey || ev.altKey) return
+        if (ev.key === ' ') {
+          ev.preventDefault()
+          ev.stopImmediatePropagation()
+          beginNodeEdit()
+          return
+        }
+        if (ev.key.length === 1 && !ev.isComposing) {
+          ev.preventDefault()
+          ev.stopImmediatePropagation()
+          beginNodeEdit(ev.key)
+        }
+      }
+      mind.map.addEventListener('keydown', handleMapKeyDownCapture, true)
+
       return () => {
+        mind.map.removeEventListener('keydown', handleMapKeyDownCapture, true)
         try {
           mind.destroy()
         } catch {
@@ -240,6 +461,93 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
       setScaleValue(next)
     }
 
+    const handleProxyKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+      const mind = mindRef.current
+      if (!mind || !mind.currentNode) return
+
+      // Let CJK IME composition run completely uninterrupted inside the proxy input
+      if (
+        isProxyComposingRef.current ||
+        e.nativeEvent.isComposing ||
+        e.key === 'Process' ||
+        e.keyCode === 229
+      ) {
+        return
+      }
+
+      const mod = e.ctrlKey || e.metaKey
+
+      // Space or F2 enters edit mode preserving existing text (selected)
+      if (!mod && !e.altKey && (e.key === ' ' || e.key === 'F2')) {
+        e.preventDefault()
+        e.stopPropagation()
+        beginNodeEdit()
+        return
+      }
+
+      // Forward MindElixir navigation / node mutation shortcuts directly to mind.map
+      if (!mod && MINDMAP_FORWARD_KEYS.has(e.key)) {
+        e.preventDefault()
+        e.stopPropagation()
+        mind.map.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: e.key,
+            code: e.code,
+            shiftKey: e.shiftKey,
+            altKey: e.altKey,
+            ctrlKey: e.ctrlKey,
+            metaKey: e.metaKey,
+            bubbles: false,
+            cancelable: true
+          })
+        )
+        return
+      }
+
+      // Forward MindElixir modifier shortcuts (copy/cut/paste/undo/redo/zoom/layout)
+      const lower = e.key.length === 1 ? e.key.toLowerCase() : e.key
+      if (mod && MINDMAP_MOD_KEYS.has(lower)) {
+        e.preventDefault()
+        e.stopPropagation()
+        mind.map.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: e.key,
+            code: e.code,
+            shiftKey: e.shiftKey,
+            altKey: e.altKey,
+            ctrlKey: e.ctrlKey,
+            metaKey: e.metaKey,
+            bubbles: false,
+            cancelable: true
+          })
+        )
+      }
+    }
+
+    const handleProxyCompositionStart = () => {
+      isProxyComposingRef.current = true
+      positionAndFocusProxy(false)
+      setProxyStyle((prev) => ({ ...prev, opacity: 1 }))
+    }
+
+    const handleProxyCompositionEnd = (e: React.CompositionEvent<HTMLInputElement>) => {
+      isProxyComposingRef.current = false
+      const committed = e.currentTarget.value
+      e.currentTarget.value = ''
+      setProxyStyle((prev) => ({ ...prev, opacity: 0 }))
+      if (committed) {
+        beginNodeEdit(committed)
+      }
+    }
+
+    const handleProxyInput = (e: React.FormEvent<HTMLInputElement>) => {
+      if (isProxyComposingRef.current) return
+      const typed = e.currentTarget.value
+      if (!typed) return
+      e.currentTarget.value = ''
+      beginNodeEdit(typed)
+    }
+
     const handleSaveNodeNote = () => {
       if (!selectedNode || !mindRef.current) return
       const existing = metaByIdRef.current.get(selectedNode.id) ?? { kind: 'list' }
@@ -267,6 +575,7 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
 
     return (
       <div
+        ref={wrapperRef}
         className={`pj-surface-transition relative h-full w-full overflow-hidden ${
           surfaceAlpha < 0.95 ? 'paijie-mindmap-translucent' : ''
         }`}
@@ -274,8 +583,24 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
       >
         <div ref={containerRef} className="paijie-mindmap-host" />
 
+        {/* Hidden IME proxy over selected node: enables direct English & Chinese Pinyin typing without double-click */}
+        <input
+          ref={imeProxyRef}
+          type="text"
+          aria-label="导图节点直接键入代理"
+          tabIndex={-1}
+          autoComplete="off"
+          spellCheck={false}
+          onKeyDown={handleProxyKeyDown}
+          onCompositionStart={handleProxyCompositionStart}
+          onCompositionEnd={handleProxyCompositionEnd}
+          onInput={handleProxyInput}
+          style={proxyStyle}
+          className="pointer-events-none absolute z-30 border-0 outline-none ring-2 ring-blue-500/80 shadow-sm"
+        />
+
         {/* Bottom-left zoom & center toolbar */}
-        <div className="absolute bottom-3 left-3 z-20 flex items-center gap-1 rounded-lg border border-slate-200 bg-white/90 px-1.5 py-1 shadow-sm backdrop-blur dark:border-slate-700 dark:bg-slate-800/90">
+        <div className="absolute bottom-3 left-3 z-20 flex items-center gap-1 rounded-lg border border-slate-200 bg-white/95 px-1.5 py-1 shadow-sm dark:border-slate-700 dark:bg-slate-800/95">
           <button
             type="button"
             onClick={() => handleZoom(-0.1)}
@@ -311,16 +636,16 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
         </div>
 
         {/* Bottom-center shortcut hint */}
-        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-10 hidden lg:flex items-center gap-2 rounded-full border border-slate-200/80 bg-white/80 px-3 py-1 text-[11px] text-slate-500 backdrop-blur dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-400">
+        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-10 hidden lg:flex items-center gap-2 rounded-full border border-slate-200/80 bg-white/90 px-3 py-1 text-[11px] text-slate-500 dark:border-slate-700/80 dark:bg-slate-800/90 dark:text-slate-400">
+          <span>选中直接打字编辑</span>
+          <span>·</span>
           <span>Tab 子节点</span>
           <span>·</span>
-          <span>Enter 同级节点</span>
+          <span>Enter 同级</span>
           <span>·</span>
-          <span>双击 / F2 编辑</span>
+          <span>Space/F2 微调</span>
           <span>·</span>
-          <span>Del 删除</span>
-          <span>·</span>
-          <span>拖拽重组</span>
+          <span>Esc 取消</span>
         </div>
 
         {/* Bottom-right node note trigger */}
@@ -331,10 +656,10 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
               setNoteDraft(metaByIdRef.current.get(selectedNode.id)?.body || '')
               setNoteDrawerOpen(true)
             }}
-            className={`absolute bottom-3 right-3 z-20 flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium shadow-sm backdrop-blur transition-colors ${
+            className={`absolute bottom-3 right-3 z-20 flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium shadow-sm transition-colors ${
               selectedHasNote
-                ? 'border-blue-300 bg-blue-50/95 text-blue-700 hover:bg-blue-100 dark:border-blue-700 dark:bg-blue-950/90 dark:text-sky-300'
-                : 'border-slate-200 bg-white/90 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-300'
+                ? 'border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-700 dark:bg-blue-950 dark:text-sky-300'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
