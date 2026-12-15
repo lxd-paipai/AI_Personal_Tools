@@ -1,0 +1,105 @@
+name: Build & Release 派捷笔记 (Win + macOS)
+
+on:
+  push:
+    tags:
+      - 'paijie-note-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+            package_script: package:win
+            artifact_glob: |
+              tools/paijie-note/release/*.exe
+              !tools/paijie-note/release/*.blockmap
+          - os: macos-latest
+            platform: mac
+            package_script: package:mac
+            artifact_glob: |
+              tools/paijie-note/release/*.dmg
+              !tools/paijie-note/release/*.blockmap
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: tools/paijie-note/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: tools/paijie-note
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        working-directory: tools/paijie-note
+        run: pnpm run typecheck
+
+      - name: Run unit tests
+        working-directory: tools/paijie-note
+        run: pnpm test
+
+      - name: Package desktop app (${{ matrix.platform }})
+        working-directory: tools/paijie-note
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: pnpm run ${{ matrix.package_script }}
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: paijie-note-${{ matrix.platform }}
+          path: ${{ matrix.artifact_glob }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/paijie-note-v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: List artifacts
+        run: ls -lh release-artifacts
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: 派捷笔记 ${{ github.ref_name }}
+          generate_release_notes: true
+          files: release-artifacts/*
+          body: |
+            ## 派捷笔记（PaiJie Note）双平台构建产物
+
+            ### Windows 下载说明
+            - `*-win-x64-setup.exe`：标准安装版（支持自定义安装路径、创建桌面与开始菜单快捷方式）
+            - `*-win-x64-portable.exe`：免安装绿色便携版，双击即用
+
+            ### macOS 下载说明
+            - `*-mac-arm64.dmg`：Apple Silicon（M1 / M2 / M3 / M4 系列芯片）
+            - `*-mac-x64.dmg`：Intel 芯片 Mac
+            - 首次启动未签名应用若提示“无法验证开发者”或“已损坏”，请参考 `tools/paijie-note/README.md` 中的 macOS 放行命令：`xattr -cr /Applications/派捷笔记.app`

@@ -1,0 +1,57 @@
+appId: com.aipersonaltools.paijienote
+productName: 派捷笔记
+copyright: Copyright © 2026 lxd-paipai
+
+directories:
+  buildResources: build
+  output: release
+
+files:
+  - out/**/*
+  - package.json
+  - "!src/**"
+  - "!docs/**"
+  - "!**/*.test.ts"
+
+extraResources:
+  - from: build/icon.png
+    to: icon.png
+
+asar: true
+
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 派捷笔记
+  uninstallDisplayName: 派捷笔记
+  artifactName: PaiJieNote-${version}-win-${arch}-setup.${ext}
+
+portable:
+  artifactName: PaiJieNote-${version}-win-${arch}-portable.${ext}
+
+mac:
+  icon: build/icon.png
+  category: public.app-category.productivity
+  identity: null
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+  artifactName: PaiJieNote-${version}-mac-${arch}.${ext}
+
+dmg:
+  title: 派捷笔记 ${version}

@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build & bundle outputs
+out/
+dist/
+dist-electron/
+release/
+build-artifacts/
+
+# Logs & caches
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.vite/
+.eslintcache
+coverage/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+*.p12
+*.pfx
+*.cer

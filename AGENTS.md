@@ -14,8 +14,8 @@
   - `.agents/skills/`：仓库级 AI Agent 技能规范目录（按需加载执行标准化流程，如大模块更新文档规范）。
   - `docs/updates/`：仓库级大模块更新文档目录。
   - `tools/<tool-name>/`：每个独立工具拥有各自的子目录，内部包含独立的 `README.md`、源代码、构建配置及 `docs/updates/` 更新文档目录。
-- **当前示例工具（规划中）**：
-  - **桌面置顶笔记软件**（尚未开始开发）：支持窗口固定到桌面最上层（Always on Top）、Markdown 与思维导图双模式切换，以及本地文件的读取与保存。
+- **当前已有工具**：
+  - **派捷笔记（`tools/paijie-note/`）**：支持窗口固定到桌面最上层（Always on Top）、透明度调节、Markdown 与思维导图双向编辑及双栏联动、本地 `.md` 文件读取保存与 Windows/macOS 双端发布。
 
 ---
 
