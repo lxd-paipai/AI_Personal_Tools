@@ -2,7 +2,7 @@
 
 > 一款可固定在桌面最上层（Always on Top）的轻量级本地笔记软件，支持 **Markdown** 与 **思维导图** 双向切换编辑，兼容 **Windows** 与 **macOS** 双平台。
 
-- **当前版本**：`v0.2.1`
+- **当前版本**：`v0.2.2`
 - **支持平台**：Windows (x64) · macOS (Apple Silicon `arm64` & Intel `x64`)
 - **技术栈**：Electron + React + TypeScript + CodeMirror 6 + Mind Elixir + Tailwind CSS
 

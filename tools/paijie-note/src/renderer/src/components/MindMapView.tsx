@@ -127,11 +127,17 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
   ({ markdown, fallbackRootTitle, direction, theme, surfaceAlpha, onMarkdownChange }, ref) => {
     const wrapperRef = useRef<HTMLDivElement>(null)
     const containerRef = useRef<HTMLDivElement>(null)
-    const imeProxyRef = useRef<HTMLInputElement>(null)
+    const imeProxyRef = useRef<HTMLDivElement>(null)
     const mindRef = useRef<MindElixirInstance | null>(null)
     const metaByIdRef = useRef<Map<string, NodeMarkdownMeta>>(new Map())
     const lastEmittedMdRef = useRef<string | null>(null)
     const isProxyComposingRef = useRef(false)
+    const replacingStateRef = useRef<{
+      nodeEl: HTMLElement
+      textEl: HTMLElement | null
+      originalTopic: string
+    } | null>(null)
+    const layoutRafRef = useRef<number>(0)
     const noteDrawerOpenRef = useRef(false)
     const onChangeRef = useRef(onMarkdownChange)
     onChangeRef.current = onMarkdownChange
@@ -140,6 +146,7 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
     const [noteDrawerOpen, setNoteDrawerOpen] = useState(false)
     const [noteDraft, setNoteDraft] = useState('')
     const [scaleValue, setScaleValue] = useState(1)
+    const [isProxyComposing, setIsProxyComposing] = useState(false)
     const [proxyStyle, setProxyStyle] = useState<React.CSSProperties>({
       left: 0,
       top: 0,
@@ -149,6 +156,32 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
     })
 
     noteDrawerOpenRef.current = noteDrawerOpen
+
+    const scheduleLinkDiv = useCallback(() => {
+      if (layoutRafRef.current) cancelAnimationFrame(layoutRafRef.current)
+      layoutRafRef.current = requestAnimationFrame(() => {
+        layoutRafRef.current = 0
+        try {
+          mindRef.current?.linkDiv()
+        } catch {
+          // Ignore if mind map unmounted mid-frame
+        }
+      })
+    }, [])
+
+    const clearReplacingState = useCallback(
+      (restoreOriginalText: boolean) => {
+        const st = replacingStateRef.current
+        if (!st) return
+        st.nodeEl.classList.remove('pj-ime-replacing')
+        if (restoreOriginalText && st.textEl) {
+          st.textEl.textContent = st.originalTopic
+          scheduleLinkDiv()
+        }
+        replacingStateRef.current = null
+      },
+      [scheduleLinkDiv]
+    )
 
     const syncMindToMarkdown = useCallback(() => {
       const mind = mindRef.current
@@ -160,115 +193,187 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
     }, [])
 
     /**
-     * Attach IME-safe Enter/Tab protection and Escape-to-cancel on MindElixir's #input-box.
+     * Enhance MindElixir's #input-box:
+     * 1. Dynamically sync hidden .text placeholder + branch connectors on every keystroke/IME update
+     *    so both the edit box and node layout grow/shrink fluidly with typed text.
+     * 2. Guard Enter/Tab during CJK IME composition so selecting candidates never closes editing early.
+     * 3. Support Escape to cancel editing and restore original text & branch layout.
      */
-    const enhanceActiveInputBox = useCallback((originalTopic?: string) => {
-      const mind = mindRef.current
-      if (!mind) return
-      const inputBox = mind.el.querySelector('#input-box') as HTMLElement | null
-      if (!inputBox || inputBox.dataset.pjEnhanced === '1') return
-      inputBox.dataset.pjEnhanced = '1'
+    const enhanceActiveInputBox = useCallback(
+      (originalTopic?: string) => {
+        const mind = mindRef.current
+        if (!mind) return
+        const inputBox = mind.el.querySelector('#input-box') as HTMLElement | null
+        if (!inputBox || inputBox.dataset.pjEnhanced === '1') return
+        inputBox.dataset.pjEnhanced = '1'
 
-      const fallbackOriginal = originalTopic ?? inputBox.textContent ?? ''
-      let isInputBoxComposing = false
+        const nodeEl = inputBox.parentElement
+        const topicTextEl = nodeEl?.querySelector('.text') as HTMLElement | null
+        const fallbackOriginal = originalTopic ?? topicTextEl?.textContent ?? inputBox.textContent ?? ''
+        let isInputBoxComposing = false
+        let canceledByEscape = false
 
-      inputBox.addEventListener('compositionstart', () => {
-        isInputBoxComposing = true
-      })
-      inputBox.addEventListener('compositionend', () => {
-        isInputBoxComposing = false
-      })
-      inputBox.addEventListener(
-        'keydown',
-        (ev) => {
-          // Guard MindElixir's Enter/Tab handler from prematurely closing #input-box during CJK IME
-          if (isInputBoxComposing || ev.isComposing || ev.keyCode === 229 || ev.key === 'Process') {
-            ev.stopImmediatePropagation()
-            return
+        const syncLiveSize = () => {
+          const liveText = inputBox.textContent ?? ''
+          if (topicTextEl) {
+            topicTextEl.textContent = liveText || '\u200B'
           }
-          if (ev.key === 'Escape') {
-            ev.preventDefault()
-            ev.stopImmediatePropagation()
-            inputBox.textContent = fallbackOriginal
-            inputBox.blur()
-            mind.map.focus()
+          scheduleLinkDiv()
+        }
+
+        // Sync initial dimensions immediately (important when short new text replaces long old text)
+        syncLiveSize()
+
+        inputBox.addEventListener('compositionstart', () => {
+          isInputBoxComposing = true
+        })
+        inputBox.addEventListener('compositionupdate', () => {
+          syncLiveSize()
+        })
+        inputBox.addEventListener('compositionend', () => {
+          isInputBoxComposing = false
+          syncLiveSize()
+        })
+        inputBox.addEventListener('input', () => {
+          syncLiveSize()
+        })
+        inputBox.addEventListener(
+          'keydown',
+          (ev) => {
+            if (isInputBoxComposing || ev.isComposing || ev.keyCode === 229 || ev.key === 'Process') {
+              ev.stopImmediatePropagation()
+              return
+            }
+            if (ev.key === 'Escape') {
+              ev.preventDefault()
+              ev.stopImmediatePropagation()
+              canceledByEscape = true
+              inputBox.textContent = fallbackOriginal
+              if (topicTextEl) {
+                topicTextEl.textContent = fallbackOriginal
+              }
+              inputBox.blur()
+              mind.map.focus()
+            }
+          },
+          true
+        )
+        inputBox.addEventListener('blur', () => {
+          const finalText = (inputBox.textContent ?? '').trim()
+          if (canceledByEscape || !finalText || finalText === fallbackOriginal) {
+            if (topicTextEl) {
+              topicTextEl.textContent = fallbackOriginal
+            }
+            scheduleLinkDiv()
           }
-        },
-        true
-      )
-    }, [])
+        })
+      },
+      [scheduleLinkDiv]
+    )
 
     /**
-     * Position the hidden IME proxy directly over the currently selected node so OS IME candidate
-     * windows align right below the node, and focus it so Windows/macOS IME stays enabled.
+     * Position the auto-growing contentEditable IME proxy directly over the selected node so
+     * OS IME candidate windows align right below the node and Windows/macOS IME stays active.
      */
-    const positionAndFocusProxy = useCallback((shouldFocus = true) => {
-      const mind = mindRef.current
-      const wrapper = wrapperRef.current
-      const proxy = imeProxyRef.current
-      if (!mind || !wrapper || !proxy || noteDrawerOpenRef.current) return
-      if (mind.el.querySelector('#input-box')) return
+    const positionAndFocusProxy = useCallback(
+      (shouldFocus = true) => {
+        const mind = mindRef.current
+        const wrapper = wrapperRef.current
+        const proxy = imeProxyRef.current
+        if (!mind || !wrapper || !proxy || noteDrawerOpenRef.current) return
+        if (mind.el.querySelector('#input-box')) return
 
-      const nodeEl = mind.currentNode
-      if (!nodeEl) return
+        const nodeEl = mind.currentNode
+        if (!nodeEl) return
 
-      const wrapRect = wrapper.getBoundingClientRect()
-      const nodeRect = nodeEl.getBoundingClientRect()
-      const computed = window.getComputedStyle(nodeEl)
+        const wrapRect = wrapper.getBoundingClientRect()
+        const nodeRect = nodeEl.getBoundingClientRect()
+        const computed = window.getComputedStyle(nodeEl)
+        const isRootNode = nodeEl.parentElement?.tagName === 'ME-ROOT'
+        const isLhs = Boolean(nodeEl.closest('.lhs'))
+        const composing = isProxyComposingRef.current
 
-      setProxyStyle({
-        left: Math.max(0, nodeRect.left - wrapRect.left),
-        top: Math.max(0, nodeRect.top - wrapRect.top),
-        minWidth: Math.max(40, nodeRect.width),
-        height: Math.max(24, nodeRect.height),
-        font: computed.font,
-        padding: computed.padding,
-        color: computed.color,
-        backgroundColor:
-          computed.backgroundColor && computed.backgroundColor !== 'rgba(0, 0, 0, 0)'
-            ? computed.backgroundColor
-            : theme === 'dark'
-              ? '#1e293b'
-              : '#ffffff',
-        borderRadius: computed.borderRadius || '6px',
-        opacity: isProxyComposingRef.current ? 1 : 0
-      })
+        const posStyle: React.CSSProperties = isLhs
+          ? {
+              left: 'auto',
+              right: Math.max(0, wrapRect.right - nodeRect.right),
+              top: Math.max(0, nodeRect.top - wrapRect.top)
+            }
+          : {
+              left: Math.max(0, nodeRect.left - wrapRect.left),
+              right: 'auto',
+              top: Math.max(0, nodeRect.top - wrapRect.top)
+            }
 
-      if (shouldFocus) {
-        const active = document.activeElement
-        // Never steal focus from the Markdown editor (CodeMirror) or dialogs/drawers
-        const isInExternalEditor =
-          active instanceof HTMLElement &&
-          active !== document.body &&
-          active !== mind.map &&
-          !wrapper.contains(active)
-        if (!isInExternalEditor) {
-          proxy.value = ''
-          proxy.focus({ preventScroll: true })
+        setProxyStyle({
+          ...posStyle,
+          width: composing ? 'max-content' : 4,
+          minWidth: composing ? 72 : 4,
+          maxWidth: composing ? '35em' : 4,
+          minHeight: Math.max(28, nodeRect.height),
+          font: computed.font,
+          lineHeight: computed.lineHeight,
+          padding: composing ? '4px 10px' : 0,
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-word',
+          color: isRootNode ? '#ffffff' : theme === 'dark' ? '#f8fafc' : '#0f172a',
+          backgroundColor: isRootNode ? '#2563eb' : theme === 'dark' ? '#1e293b' : '#ffffff',
+          borderRadius: computed.borderRadius || '7px',
+          opacity: composing ? 1 : 0
+        })
+
+        if (shouldFocus) {
+          const active = document.activeElement
+          // Never steal focus from the Markdown editor (CodeMirror) or dialogs/drawers
+          const isInExternalEditor =
+            active instanceof HTMLElement &&
+            active !== document.body &&
+            active !== mind.map &&
+            !wrapper.contains(active)
+          if (!isInExternalEditor) {
+            proxy.textContent = ''
+            proxy.focus({ preventScroll: true })
+          }
         }
-      }
-    }, [theme])
+      },
+      [theme]
+    )
 
     /**
      * Begin inline editing on the currently selected node, optionally replacing existing text
-     * with freshly typed characters (direct type-to-edit).
+     * with freshly typed characters (direct type-to-edit) and focusing caret at the end.
      */
     const beginNodeEdit = useCallback(
       (initialText?: string) => {
         const mind = mindRef.current
         if (!mind || !mind.currentNode) return
         const originalTopic = mind.currentNode.nodeObj?.topic ?? ''
+        const topicTextEl = mind.currentNode.querySelector('.text') as HTMLElement | null
+        // Ensure MindElixir captures the true originalTopic before opening #input-box
+        if (topicTextEl && topicTextEl.textContent !== originalTopic) {
+          topicTextEl.textContent = originalTopic
+        }
+        clearReplacingState(false)
         mind.beginEdit(mind.currentNode)
         const inputBox = mind.el.querySelector('#input-box') as HTMLElement | null
         if (inputBox) {
-          enhanceActiveInputBox(originalTopic)
           if (initialText !== undefined) {
             inputBox.textContent = initialText
+          }
+          enhanceActiveInputBox(originalTopic)
+          if (initialText !== undefined) {
+            inputBox.focus()
             placeCaretAtEnd(inputBox)
+            requestAnimationFrame(() => {
+              if (inputBox.isConnected) {
+                inputBox.focus()
+                placeCaretAtEnd(inputBox)
+              }
+            })
           }
         }
       },
-      [enhanceActiveInputBox]
+      [clearReplacingState, enhanceActiveInputBox]
     )
 
     useImperativeHandle(ref, () => ({
@@ -296,6 +401,13 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
         }
       }
     }))
+
+    // Ensure plaintext-only editing mode on our proxy div
+    useEffect(() => {
+      if (imeProxyRef.current) {
+        imeProxyRef.current.contentEditable = 'plaintext-only'
+      }
+    }, [])
 
     // Initialize MindElixir once
     useEffect(() => {
@@ -410,6 +522,8 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
       mind.map.addEventListener('keydown', handleMapKeyDownCapture, true)
 
       return () => {
+        if (layoutRafRef.current) cancelAnimationFrame(layoutRafRef.current)
+        clearReplacingState(false)
         mind.map.removeEventListener('keydown', handleMapKeyDownCapture, true)
         try {
           mind.destroy()
@@ -461,11 +575,11 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
       setScaleValue(next)
     }
 
-    const handleProxyKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const handleProxyKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
       const mind = mindRef.current
       if (!mind || !mind.currentNode) return
 
-      // Let CJK IME composition run completely uninterrupted inside the proxy input
+      // Let CJK IME composition run completely uninterrupted inside the proxy div
       if (
         isProxyComposingRef.current ||
         e.nativeEvent.isComposing ||
@@ -525,26 +639,61 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
     }
 
     const handleProxyCompositionStart = () => {
+      const mind = mindRef.current
       isProxyComposingRef.current = true
+      setIsProxyComposing(true)
+      if (mind?.currentNode) {
+        clearReplacingState(true)
+        const textEl = mind.currentNode.querySelector('.text') as HTMLElement | null
+        const originalTopic = mind.currentNode.nodeObj?.topic ?? textEl?.textContent ?? ''
+        mind.currentNode.classList.add('pj-ime-replacing')
+        replacingStateRef.current = {
+          nodeEl: mind.currentNode,
+          textEl,
+          originalTopic
+        }
+      }
       positionAndFocusProxy(false)
-      setProxyStyle((prev) => ({ ...prev, opacity: 1 }))
     }
 
-    const handleProxyCompositionEnd = (e: React.CompositionEvent<HTMLInputElement>) => {
-      isProxyComposingRef.current = false
-      const committed = e.currentTarget.value
-      e.currentTarget.value = ''
-      setProxyStyle((prev) => ({ ...prev, opacity: 0 }))
-      if (committed) {
-        beginNodeEdit(committed)
+    const handleProxyCompositionUpdate = (e: React.CompositionEvent<HTMLDivElement>) => {
+      const st = replacingStateRef.current
+      if (st?.textEl) {
+        const liveText = e.currentTarget.textContent || e.data || '\u200B'
+        st.textEl.textContent = liveText
+        scheduleLinkDiv()
       }
     }
 
-    const handleProxyInput = (e: React.FormEvent<HTMLInputElement>) => {
+    const handleProxyCompositionEnd = (e: React.CompositionEvent<HTMLDivElement>) => {
+      isProxyComposingRef.current = false
+      setIsProxyComposing(false)
+      const committed = e.currentTarget.textContent || ''
+      e.currentTarget.textContent = ''
+      setProxyStyle((prev) => ({ ...prev, width: 4, minWidth: 4, maxWidth: 4, padding: 0, opacity: 0 }))
+      if (committed) {
+        clearReplacingState(true)
+        beginNodeEdit(committed)
+      } else {
+        clearReplacingState(true)
+      }
+    }
+
+    const handleProxyBlur = (e: React.FocusEvent<HTMLDivElement>) => {
+      if (isProxyComposingRef.current) {
+        isProxyComposingRef.current = false
+        setIsProxyComposing(false)
+        e.currentTarget.textContent = ''
+        setProxyStyle((prev) => ({ ...prev, width: 4, minWidth: 4, maxWidth: 4, padding: 0, opacity: 0 }))
+        clearReplacingState(true)
+      }
+    }
+
+    const handleProxyInput = (e: React.FormEvent<HTMLDivElement>) => {
       if (isProxyComposingRef.current) return
-      const typed = e.currentTarget.value
+      const typed = e.currentTarget.textContent || ''
       if (!typed) return
-      e.currentTarget.value = ''
+      e.currentTarget.textContent = ''
       beginNodeEdit(typed)
     }
 
@@ -557,7 +706,6 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
         body: trimmed || undefined
       })
       syncMindToMarkdown()
-      // Re-refresh tags badge cleanly
       const parsed = markdownToMindData(lastEmittedMdRef.current || markdown, fallbackRootTitle)
       metaByIdRef.current = parsed.metaById
       mindRef.current.refresh(parsed.mindData)
@@ -583,20 +731,24 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
       >
         <div ref={containerRef} className="paijie-mindmap-host" />
 
-        {/* Hidden IME proxy over selected node: enables direct English & Chinese Pinyin typing without double-click */}
-        <input
+        {/* Auto-growing contentEditable IME proxy over selected node */}
+        <div
           ref={imeProxyRef}
-          type="text"
+          role="textbox"
           aria-label="导图节点直接键入代理"
           tabIndex={-1}
-          autoComplete="off"
+          suppressContentEditableWarning
           spellCheck={false}
           onKeyDown={handleProxyKeyDown}
           onCompositionStart={handleProxyCompositionStart}
+          onCompositionUpdate={handleProxyCompositionUpdate}
           onCompositionEnd={handleProxyCompositionEnd}
+          onBlur={handleProxyBlur}
           onInput={handleProxyInput}
           style={proxyStyle}
-          className="pointer-events-none absolute z-30 border-0 outline-none ring-2 ring-blue-500/80 shadow-sm"
+          className={`absolute z-30 border-2 border-blue-500 outline-none shadow-md dark:border-sky-400 ${
+            isProxyComposing ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
         />
 
         {/* Bottom-left zoom & center toolbar */}

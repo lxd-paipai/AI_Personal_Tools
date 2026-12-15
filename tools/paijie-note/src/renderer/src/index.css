@@ -238,6 +238,60 @@
   background-color: var(--root-bgcolor, #2563eb);
 }
 
+/* Hide underlying old node text & box while inline editing or IME composing so zero overlap occurs */
+.paijie-mindmap-host me-tpc:has(#input-box),
+.paijie-mindmap-host me-tpc.pj-ime-replacing {
+  background-color: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+.paijie-mindmap-host me-tpc:has(#input-box) > .text,
+.paijie-mindmap-host me-tpc:has(#input-box) > .tags,
+.paijie-mindmap-host me-tpc.pj-ime-replacing > .text,
+.paijie-mindmap-host me-tpc.pj-ime-replacing > .tags {
+  visibility: hidden !important;
+}
+
+/* Crisp 100% opaque inline editor box that grows & wraps dynamically with content */
+.paijie-mindmap-host #input-box {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border: 2px solid #2563eb !important;
+  border-radius: 7px !important;
+  padding: 4px 10px !important;
+  width: max-content !important;
+  min-width: 72px !important;
+  max-width: 35em !important;
+  white-space: pre-wrap !important;
+  word-break: break-word !important;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.16) !important;
+  outline: none !important;
+  caret-color: #2563eb;
+  z-index: 30 !important;
+}
+
+.paijie-mindmap-host .lhs #input-box {
+  left: auto !important;
+  right: 0 !important;
+}
+
+.dark .paijie-mindmap-host #input-box {
+  background-color: #1e293b !important;
+  color: #f8fafc !important;
+  border-color: #38bdf8 !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45) !important;
+  caret-color: #38bdf8;
+}
+
+.paijie-mindmap-host me-root > me-tpc #input-box {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+  border-color: #93c5fd !important;
+  caret-color: #ffffff;
+}
+
 /* Smooth transition for surface background alpha */
 .pj-surface-transition {
   transition: background-color 180ms ease;
