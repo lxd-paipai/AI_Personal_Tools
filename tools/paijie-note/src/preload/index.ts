@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type {
   AppSettings,
   ExternalFileChangeEvent,
+  OpacityMode,
   PaiJieAPI,
   WindowStateSnapshot
 } from '../shared/types'
@@ -14,6 +15,8 @@ const api: PaiJieAPI = {
 
   setAlwaysOnTop: (enabled: boolean) => ipcRenderer.invoke('window:set-always-on-top', enabled),
   setOpacity: (opacity: number) => ipcRenderer.invoke('window:set-opacity', opacity),
+  setOpacityMode: (mode: OpacityMode) => ipcRenderer.invoke('window:set-opacity-mode', mode),
+  setAutoDimOnBlur: (enabled: boolean) => ipcRenderer.invoke('window:set-auto-dim', enabled),
   minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
   toggleMaximizeWindow: () => ipcRenderer.invoke('window:toggle-maximize'),
   closeWindow: () => ipcRenderer.invoke('window:close'),

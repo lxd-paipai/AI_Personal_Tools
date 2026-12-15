@@ -2,6 +2,7 @@ export type ViewMode = 'markdown' | 'mindmap' | 'split'
 export type MarkdownSubMode = 'edit' | 'split' | 'preview'
 export type ThemeMode = 'light' | 'dark'
 export type MindMapDirection = 0 | 1 | 2
+export type OpacityMode = 'background' | 'window'
 
 export interface WindowBounds {
   x?: number
@@ -13,6 +14,8 @@ export interface WindowBounds {
 export interface AppSettings {
   alwaysOnTop: boolean
   opacity: number
+  opacityMode: OpacityMode
+  autoDimOnBlur: boolean
   theme: ThemeMode
   viewMode: ViewMode
   markdownSubMode: MarkdownSubMode
@@ -28,6 +31,9 @@ export interface AppSettings {
 export interface WindowStateSnapshot {
   alwaysOnTop: boolean
   opacity: number
+  opacityMode: OpacityMode
+  autoDimOnBlur: boolean
+  isFocused: boolean
   isMaximized: boolean
   platform: string
 }
@@ -71,6 +77,8 @@ export interface PaiJieAPI {
 
   setAlwaysOnTop: (enabled: boolean) => Promise<boolean>
   setOpacity: (opacity: number) => Promise<number>
+  setOpacityMode: (mode: OpacityMode) => Promise<OpacityMode>
+  setAutoDimOnBlur: (enabled: boolean) => Promise<boolean>
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
   closeWindow: () => Promise<void>

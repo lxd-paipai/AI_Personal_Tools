@@ -27,6 +27,7 @@ interface MarkdownEditorProps {
   onChange: (value: string) => void
   subMode: MarkdownSubMode
   theme: ThemeMode
+  surfaceAlpha: number
   onOpenExternal: (url: string) => void
 }
 
@@ -34,21 +35,21 @@ function createEditorTheme(isDark: boolean) {
   return EditorView.theme(
     {
       '&': {
-        backgroundColor: isDark ? '#0f172a' : '#ffffff',
-        color: isDark ? '#e2e8f0' : '#1e293b'
+        backgroundColor: 'transparent',
+        color: isDark ? '#f1f5f9' : '#0f172a'
       },
       '.cm-cursor, .cm-dropCursor': {
         borderLeftColor: isDark ? '#38bdf8' : '#2563eb',
         borderLeftWidth: '2px'
       },
       '.cm-activeLine': {
-        backgroundColor: isDark ? 'rgba(30, 41, 59, 0.55)' : 'rgba(241, 245, 249, 0.7)'
+        backgroundColor: isDark ? 'rgba(30, 41, 59, 0.55)' : 'rgba(241, 245, 249, 0.72)'
       },
       '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
-        backgroundColor: isDark ? 'rgba(56, 189, 248, 0.25)' : 'rgba(37, 99, 235, 0.16)'
+        backgroundColor: isDark ? 'rgba(56, 189, 248, 0.28)' : 'rgba(37, 99, 235, 0.18)'
       },
       '.cm-placeholder': {
-        color: isDark ? '#475569' : '#94a3b8'
+        color: isDark ? '#64748b' : '#64748b'
       }
     },
     { dark: isDark }
@@ -94,7 +95,7 @@ function createHighlightStyle(isDark: boolean) {
 }
 
 export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
-  ({ value, onChange, subMode, theme, onOpenExternal }, ref) => {
+  ({ value, onChange, subMode, theme, surfaceAlpha, onOpenExternal }, ref) => {
     const editorHostRef = useRef<HTMLDivElement>(null)
     const viewRef = useRef<EditorView | null>(null)
     const onChangeRef = useRef(onChange)
@@ -258,21 +259,28 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
 
     const showEditor = subMode === 'edit' || subMode === 'split'
     const showPreview = subMode === 'split' || subMode === 'preview'
+    const surfaceBg =
+      theme === 'dark'
+        ? `rgba(15, 23, 42, ${surfaceAlpha})`
+        : `rgba(255, 255, 255, ${surfaceAlpha})`
 
     let checkboxRenderCounter = 0
 
     return (
-      <div className="flex h-full w-full min-h-0 overflow-hidden bg-white dark:bg-slate-900">
+      <div
+        className="pj-surface-transition flex h-full w-full min-h-0 overflow-hidden"
+        style={{ backgroundColor: surfaceBg }}
+      >
         <div
           ref={editorHostRef}
           className={`h-full min-w-0 select-text ${
-            !showEditor ? 'hidden' : showPreview ? 'w-1/2 border-r border-slate-200 dark:border-slate-800' : 'w-full'
+            !showEditor ? 'hidden' : showPreview ? 'w-1/2 border-r border-slate-200/80 dark:border-slate-700/80' : 'w-full'
           }`}
         />
 
         {showPreview && (
           <div
-            className={`h-full overflow-y-auto px-6 py-5 select-text bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-200 ${
+            className={`h-full overflow-y-auto px-6 py-5 select-text text-slate-900 dark:text-slate-100 ${
               showEditor ? 'w-1/2' : 'w-full max-w-3xl mx-auto'
             }`}
           >

@@ -13,13 +13,14 @@ import { existsSync } from 'fs'
 import { join } from 'path'
 import { clampOpacity, SettingsStore } from './store'
 import { FileService } from './fileService'
-import type { AppSettings, InitialStatePayload, WindowStateSnapshot } from '../shared/types'
+import type { AppSettings, InitialStatePayload, OpacityMode, WindowStateSnapshot } from '../shared/types'
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let store: SettingsStore | null = null
 const fileService = new FileService()
 let isQuitting = false
+let isWindowFocused = true
 let pendingOpenFilePath: string | null = null
 
 const isMac = process.platform === 'darwin'
@@ -77,6 +78,9 @@ function getWindowSnapshot(win: BrowserWindow): WindowStateSnapshot {
   return {
     alwaysOnTop: win.isAlwaysOnTop(),
     opacity: settings.opacity,
+    opacityMode: settings.opacityMode,
+    autoDimOnBlur: settings.autoDimOnBlur,
+    isFocused: isWindowFocused,
     isMaximized: win.isMaximized(),
     platform: process.platform
   }
@@ -86,6 +90,21 @@ function emitWindowState(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return
   mainWindow.webContents.send('window:state-changed', getWindowSnapshot(mainWindow))
   updateTrayMenu()
+}
+
+function syncNativeWindowOpacity(win: BrowserWindow): void {
+  const settings = store!.getAll()
+  if (settings.opacityMode === 'window') {
+    const target =
+      settings.autoDimOnBlur && !isWindowFocused
+        ? Math.min(settings.opacity, 0.45)
+        : settings.opacity
+    win.setOpacity(clampOpacity(target, 'window'))
+  } else {
+    // Keep OS window 100% opaque so titlebar, text, and mindmap nodes stay razor-sharp;
+    // background translucency is rendered smoothly via CSS alpha on the transparent BrowserWindow.
+    win.setOpacity(1)
+  }
 }
 
 function applyAlwaysOnTop(win: BrowserWindow, enabled: boolean): boolean {
@@ -101,11 +120,26 @@ function applyAlwaysOnTop(win: BrowserWindow, enabled: boolean): boolean {
 }
 
 function applyOpacity(win: BrowserWindow, rawValue: number): number {
-  const opacity = clampOpacity(rawValue)
-  win.setOpacity(opacity)
+  const current = store!.getAll()
+  const opacity = clampOpacity(rawValue, current.opacityMode)
   store!.update({ opacity })
+  syncNativeWindowOpacity(win)
   emitWindowState()
   return opacity
+}
+
+function applyOpacityMode(win: BrowserWindow, mode: OpacityMode): OpacityMode {
+  const next = store!.update({ opacityMode: mode })
+  syncNativeWindowOpacity(win)
+  emitWindowState()
+  return next.opacityMode
+}
+
+function applyAutoDimOnBlur(win: BrowserWindow, enabled: boolean): boolean {
+  store!.update({ autoDimOnBlur: enabled })
+  syncNativeWindowOpacity(win)
+  emitWindowState()
+  return enabled
 }
 
 function toggleWindowVisibility(): void {
@@ -316,10 +350,12 @@ function createWindow(): void {
     title: '派捷笔记',
     icon: createAppIcon(),
     show: false,
+    transparent: true,
+    hasShadow: true,
     frame: isMac ? true : false,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
     trafficLightPosition: isMac ? { x: 12, y: 12 } : undefined,
-    backgroundColor: settings.theme === 'dark' ? '#0f172a' : '#ffffff',
+    backgroundColor: '#00000000',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -328,11 +364,28 @@ function createWindow(): void {
     }
   })
 
+  isWindowFocused = true
   applyAlwaysOnTop(mainWindow, settings.alwaysOnTop)
-  applyOpacity(mainWindow, settings.opacity)
+  syncNativeWindowOpacity(mainWindow)
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show()
+  })
+
+  mainWindow.on('focus', () => {
+    isWindowFocused = true
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      syncNativeWindowOpacity(mainWindow)
+      emitWindowState()
+    }
+  })
+
+  mainWindow.on('blur', () => {
+    isWindowFocused = false
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      syncNativeWindowOpacity(mainWindow)
+      emitWindowState()
+    }
   })
 
   let boundsTimer: NodeJS.Timeout | null = null
@@ -425,6 +478,9 @@ function registerIpcHandlers(): void {
         : {
             alwaysOnTop: settings.alwaysOnTop,
             opacity: settings.opacity,
+            opacityMode: settings.opacityMode,
+            autoDimOnBlur: settings.autoDimOnBlur,
+            isFocused: true,
             isMaximized: false,
             platform: process.platform
           },
@@ -448,6 +504,16 @@ function registerIpcHandlers(): void {
   ipcMain.handle('window:set-opacity', (_event, opacity: number) => {
     if (!mainWindow || mainWindow.isDestroyed()) return opacity
     return applyOpacity(mainWindow, opacity)
+  })
+
+  ipcMain.handle('window:set-opacity-mode', (_event, mode: OpacityMode) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return mode
+    return applyOpacityMode(mainWindow, mode)
+  })
+
+  ipcMain.handle('window:set-auto-dim', (_event, enabled: boolean) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return enabled
+    return applyAutoDimOnBlur(mainWindow, enabled)
   })
 
   ipcMain.handle('window:minimize', () => {

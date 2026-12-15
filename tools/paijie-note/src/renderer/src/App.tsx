@@ -40,6 +40,9 @@ export default function App() {
   const [windowState, setWindowState] = useState<WindowStateSnapshot>({
     alwaysOnTop: true,
     opacity: 1,
+    opacityMode: 'background',
+    autoDimOnBlur: false,
+    isFocused: true,
     isMaximized: false,
     platform: 'win32'
   })
@@ -402,12 +405,29 @@ export default function App() {
     return { charCount, lineCount, nodeCount: parsed.nodeCount }
   }, [content, fileName])
 
+  const effectiveBgAlpha = useMemo(() => {
+    if (windowState.opacityMode === 'window') return 1
+    if (windowState.autoDimOnBlur && !windowState.isFocused) {
+      return Math.min(windowState.opacity, 0.45)
+    }
+    return windowState.opacity
+  }, [
+    windowState.opacityMode,
+    windowState.autoDimOnBlur,
+    windowState.isFocused,
+    windowState.opacity
+  ])
+
   return (
     <div
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className="relative flex flex-col h-screen w-screen overflow-hidden bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100"
+      className={`relative flex flex-col h-screen w-screen overflow-hidden bg-transparent text-slate-800 dark:text-slate-100 ${
+        windowState.isMaximized
+          ? 'rounded-none border-0'
+          : 'rounded-xl border border-slate-300/85 dark:border-slate-700/90'
+      }`}
     >
       <TitleBar
         fileName={fileName}
@@ -416,12 +436,16 @@ export default function App() {
         viewMode={viewMode}
         alwaysOnTop={windowState.alwaysOnTop}
         opacity={windowState.opacity}
+        opacityMode={windowState.opacityMode}
+        autoDimOnBlur={windowState.autoDimOnBlur}
         theme={theme}
         isMaximized={windowState.isMaximized}
         platform={windowState.platform}
         onViewModeChange={handleViewModeChange}
         onToggleAlwaysOnTop={() => window.paijieAPI.setAlwaysOnTop(!windowState.alwaysOnTop)}
         onOpacityChange={(val) => window.paijieAPI.setOpacity(val)}
+        onOpacityModeChange={(mode) => window.paijieAPI.setOpacityMode(mode)}
+        onAutoDimChange={(enabled) => window.paijieAPI.setAutoDimOnBlur(enabled)}
         onToggleTheme={() => {
           const next: ThemeMode = theme === 'dark' ? 'light' : 'dark'
           setTheme(next)
@@ -499,7 +523,7 @@ export default function App() {
       )}
 
       {/* Main Content Area */}
-      <main className="flex-1 min-h-0 flex overflow-hidden">
+      <main className="flex-1 min-h-0 flex overflow-hidden bg-transparent">
         {viewMode === 'markdown' && (
           <MarkdownEditor
             ref={editorRef}
@@ -507,6 +531,7 @@ export default function App() {
             onChange={setContent}
             subMode={markdownSubMode}
             theme={theme}
+            surfaceAlpha={effectiveBgAlpha}
             onOpenExternal={(url) => window.paijieAPI.openExternal(url)}
           />
         )}
@@ -518,19 +543,21 @@ export default function App() {
             fallbackRootTitle={rootFallbackTitle(fileName)}
             direction={mindMapDirection}
             theme={theme}
+            surfaceAlpha={effectiveBgAlpha}
             onMarkdownChange={setContent}
           />
         )}
 
         {viewMode === 'split' && (
           <div className="flex h-full w-full min-h-0">
-            <div className="w-[44%] min-w-[260px] h-full border-r border-slate-200 dark:border-slate-800">
+            <div className="w-[44%] min-w-[260px] h-full border-r border-slate-200/80 dark:border-slate-700/80">
               <MarkdownEditor
                 ref={editorRef}
                 value={content}
                 onChange={setContent}
                 subMode="edit"
                 theme={theme}
+                surfaceAlpha={effectiveBgAlpha}
                 onOpenExternal={(url) => window.paijieAPI.openExternal(url)}
               />
             </div>
@@ -541,6 +568,7 @@ export default function App() {
                 fallbackRootTitle={rootFallbackTitle(fileName)}
                 direction={mindMapDirection}
                 theme={theme}
+                surfaceAlpha={effectiveBgAlpha}
                 onMarkdownChange={setContent}
               />
             </div>

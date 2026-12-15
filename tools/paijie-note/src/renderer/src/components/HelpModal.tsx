@@ -89,7 +89,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-semibold">派捷笔记 · 快速上手</h2>
                 <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-blue-50 text-blue-600 dark:bg-blue-950/70 dark:text-sky-300">
-                  v0.1.1
+                  v0.2.0
                 </span>
               </div>
             </div>

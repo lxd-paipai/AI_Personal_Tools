@@ -6,6 +6,8 @@ import type { AppSettings } from '../shared/types'
 export const DEFAULT_SETTINGS: AppSettings = {
   alwaysOnTop: true,
   opacity: 1,
+  opacityMode: 'background',
+  autoDimOnBlur: false,
   theme: 'light',
   viewMode: 'markdown',
   markdownSubMode: 'edit',
@@ -40,7 +42,12 @@ export class SettingsStore {
       return {
         ...DEFAULT_SETTINGS,
         ...parsed,
-        opacity: clampOpacity(parsed.opacity ?? DEFAULT_SETTINGS.opacity),
+        opacityMode: parsed.opacityMode === 'window' ? 'window' : 'background',
+        autoDimOnBlur: Boolean(parsed.autoDimOnBlur),
+        opacity: clampOpacity(
+          parsed.opacity ?? DEFAULT_SETTINGS.opacity,
+          parsed.opacityMode === 'window' ? 'window' : 'background'
+        ),
         recentFiles: Array.isArray(parsed.recentFiles)
           ? parsed.recentFiles.filter((item): item is string => typeof item === 'string').slice(0, 12)
           : [],
@@ -78,11 +85,16 @@ export class SettingsStore {
   }
 
   update(partial: Partial<AppSettings>): AppSettings {
+    const nextMode = partial.opacityMode ?? this.cache.opacityMode
+    const nextOpacity =
+      partial.opacity !== undefined
+        ? clampOpacity(partial.opacity, nextMode)
+        : clampOpacity(this.cache.opacity, nextMode)
     this.cache = {
       ...this.cache,
       ...partial,
-      opacity:
-        partial.opacity !== undefined ? clampOpacity(partial.opacity) : this.cache.opacity,
+      opacityMode: nextMode,
+      opacity: nextOpacity,
       windowBounds: partial.windowBounds
         ? { ...this.cache.windowBounds, ...partial.windowBounds }
         : this.cache.windowBounds
@@ -114,7 +126,8 @@ export class SettingsStore {
   }
 }
 
-export function clampOpacity(value: number): number {
+export function clampOpacity(value: number, mode: 'background' | 'window' = 'background'): number {
   if (!Number.isFinite(value)) return 1
-  return Math.min(1, Math.max(0.35, Math.round(value * 100) / 100))
+  const min = mode === 'window' ? 0.35 : 0.1
+  return Math.min(1, Math.max(min, Math.round(value * 100) / 100))
 }

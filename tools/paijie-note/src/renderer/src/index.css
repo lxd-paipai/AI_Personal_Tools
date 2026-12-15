@@ -10,6 +10,7 @@
     width: 100%;
     margin: 0;
     padding: 0;
+    background: transparent !important;
     font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI',
       Roboto, sans-serif;
   }
@@ -219,4 +220,25 @@
 
 .paijie-mindmap-host .map-container {
   background: transparent !important;
+}
+
+/* Keep every mindmap node crisp and opaque when the empty canvas is transparent */
+.paijie-mindmap-translucent me-tpc {
+  background-color: rgba(255, 255, 255, 0.94);
+  border-radius: 7px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+}
+
+.dark .paijie-mindmap-translucent me-tpc {
+  background-color: rgba(30, 41, 59, 0.94);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.paijie-mindmap-translucent me-root > me-tpc {
+  background-color: var(--root-bgcolor, #2563eb);
+}
+
+/* Smooth transition for surface background alpha */
+.pj-surface-transition {
+  transition: background-color 180ms ease;
 }

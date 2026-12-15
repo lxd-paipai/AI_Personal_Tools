@@ -14,7 +14,7 @@ import {
   Sun,
   X
 } from 'lucide-react'
-import type { ThemeMode, ViewMode } from '@shared/types'
+import type { OpacityMode, ThemeMode, ViewMode } from '@shared/types'
 
 interface TitleBarProps {
   fileName: string
@@ -23,12 +23,16 @@ interface TitleBarProps {
   viewMode: ViewMode
   alwaysOnTop: boolean
   opacity: number
+  opacityMode: OpacityMode
+  autoDimOnBlur: boolean
   theme: ThemeMode
   isMaximized: boolean
   platform: string
   onViewModeChange: (mode: ViewMode) => void
   onToggleAlwaysOnTop: () => void
   onOpacityChange: (value: number) => void
+  onOpacityModeChange: (mode: OpacityMode) => void
+  onAutoDimChange: (enabled: boolean) => void
   onToggleTheme: () => void
   onOpenHelp: () => void
   onMinimize: () => void
@@ -43,12 +47,16 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   viewMode,
   alwaysOnTop,
   opacity,
+  opacityMode,
+  autoDimOnBlur,
   theme,
   isMaximized,
   platform,
   onViewModeChange,
   onToggleAlwaysOnTop,
   onOpacityChange,
+  onOpacityModeChange,
+  onAutoDimChange,
   onToggleTheme,
   onOpenHelp,
   onMinimize,
@@ -91,11 +99,15 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     }
   ]
 
+  const minPct = opacityMode === 'window' ? 35 : 10
+  const presets = opacityMode === 'window' ? [50, 75, 90, 100] : [25, 50, 75, 100]
+  const opacityActive = opacity < 1 || autoDimOnBlur
+
   return (
     <header
       className={`app-drag h-10 shrink-0 flex items-center justify-between gap-2 border-b px-2.5 transition-colors ${
         isMac ? 'pl-[76px]' : 'pl-3'
-      } bg-slate-50/95 border-slate-200 text-slate-700 dark:bg-slate-900/95 dark:border-slate-800 dark:text-slate-200`}
+      } bg-slate-50 border-slate-200 text-slate-700 dark:bg-slate-900 dark:border-slate-800 dark:text-slate-200`}
     >
       {/* Left: Brand & File Title */}
       <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -146,32 +158,70 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           <button
             type="button"
             onClick={() => setShowOpacityPopover((v) => !v)}
-            title="调节窗口透明度"
-            className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800 transition-colors"
+            title={
+              opacityMode === 'background'
+                ? `背景不透明度 ${Math.round(opacity * 100)}%（顶栏与笔记内容保持清晰）`
+                : `整窗不透明度 ${Math.round(opacity * 100)}%`
+            }
+            className={`flex items-center gap-1 px-2 py-1 rounded-md text-xs transition-colors ${
+              opacityActive
+                ? 'bg-blue-50 text-blue-600 hover:bg-blue-100/80 dark:bg-blue-950/60 dark:text-sky-300 dark:hover:bg-blue-900/60'
+                : 'text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
           >
             <Droplets className="w-3.5 h-3.5" />
             <span className="hidden md:inline tabular-nums">{Math.round(opacity * 100)}%</span>
           </button>
 
           {showOpacityPopover && (
-            <div className="absolute right-0 top-9 z-50 w-52 rounded-xl border border-slate-200 bg-white p-3 shadow-lg dark:border-slate-700 dark:bg-slate-800">
-              <div className="flex items-center justify-between text-xs mb-2">
-                <span className="font-medium text-slate-700 dark:text-slate-200">窗口透明度</span>
+            <div className="absolute right-0 top-9 z-50 w-64 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl dark:border-slate-700 dark:bg-slate-800">
+              {/* Dual Mode Switcher */}
+              <div className="flex items-center bg-slate-100 dark:bg-slate-900 p-0.5 rounded-lg mb-3">
+                <button
+                  type="button"
+                  onClick={() => onOpacityModeChange('background')}
+                  className={`flex-1 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                    opacityMode === 'background'
+                      ? 'bg-white text-blue-600 shadow-sm dark:bg-slate-700 dark:text-sky-300'
+                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  仅背景透明
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpacityModeChange('window')}
+                  className={`flex-1 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                    opacityMode === 'window'
+                      ? 'bg-white text-blue-600 shadow-sm dark:bg-slate-700 dark:text-sky-300'
+                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  整窗透明
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between text-xs mb-1.5">
+                <span className="font-medium text-slate-700 dark:text-slate-200">
+                  {opacityMode === 'background' ? '编辑区背景不透明度' : '整窗不透明度'}
+                </span>
                 <span className="tabular-nums font-semibold text-blue-600 dark:text-sky-400">
                   {Math.round(opacity * 100)}%
                 </span>
               </div>
+
               <input
                 type="range"
-                min={35}
+                min={minPct}
                 max={100}
                 step={5}
-                value={Math.round(opacity * 100)}
+                value={Math.max(minPct, Math.round(opacity * 100))}
                 onChange={(e) => onOpacityChange(Number(e.target.value) / 100)}
                 className="w-full accent-blue-600 cursor-pointer"
               />
+
               <div className="flex justify-between mt-2 gap-1">
-                {[50, 75, 90, 100].map((pct) => (
+                {presets.map((pct) => (
                   <button
                     key={pct}
                     type="button"
@@ -185,6 +235,41 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                     {pct}%
                   </button>
                 ))}
+              </div>
+
+              <p className="mt-2 text-[11px] text-slate-400 dark:text-slate-400 leading-relaxed">
+                {opacityMode === 'background'
+                  ? '顶部栏、文字与导图节点保持 100% 清晰，仅空白背景透明。'
+                  : '整个窗口连同顶栏与文字一起淡化，适合全屏弱参考。'}
+              </p>
+
+              {/* Auto-dim on blur switch */}
+              <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-700/80">
+                <label className="flex items-center justify-between gap-2 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                      失焦自动半透
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      切去其他窗口降至 45%，切回立即恢复
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoDimOnBlur}
+                    onClick={() => onAutoDimChange(!autoDimOnBlur)}
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                      autoDimOnBlur ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-600'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                        autoDimOnBlur ? 'translate-x-[18px]' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </label>
               </div>
             </div>
           )}

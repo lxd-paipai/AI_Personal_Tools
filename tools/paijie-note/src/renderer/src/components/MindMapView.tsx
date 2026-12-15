@@ -18,6 +18,7 @@ interface MindMapViewProps {
   fallbackRootTitle: string
   direction: MindMapDirection
   theme: ThemeMode
+  surfaceAlpha: number
   onMarkdownChange: (markdown: string) => void
 }
 
@@ -28,8 +29,8 @@ const LIGHT_THEME: Theme = {
   cssVar: {
     '--main-color': '#0f172a',
     '--main-bgcolor': '#ffffff',
-    '--color': '#334155',
-    '--bgcolor': '#f8fafc',
+    '--color': '#1e293b',
+    '--bgcolor': 'transparent',
     '--selected': '#2563eb',
     '--root-color': '#ffffff',
     '--root-bgcolor': '#2563eb',
@@ -49,8 +50,8 @@ const DARK_THEME: Theme = {
   cssVar: {
     '--main-color': '#f8fafc',
     '--main-bgcolor': '#1e293b',
-    '--color': '#e2e8f0',
-    '--bgcolor': '#0f172a',
+    '--color': '#f1f5f9',
+    '--bgcolor': 'transparent',
     '--selected': '#38bdf8',
     '--root-color': '#ffffff',
     '--root-bgcolor': '#2563eb',
@@ -84,7 +85,7 @@ const MUTATION_OPS = new Set([
 ])
 
 export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
-  ({ markdown, fallbackRootTitle, direction, theme, onMarkdownChange }, ref) => {
+  ({ markdown, fallbackRootTitle, direction, theme, surfaceAlpha, onMarkdownChange }, ref) => {
     const containerRef = useRef<HTMLDivElement>(null)
     const mindRef = useRef<MindElixirInstance | null>(null)
     const metaByIdRef = useRef<Map<string, NodeMarkdownMeta>>(new Map())
@@ -259,8 +260,18 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
       ? Boolean(metaByIdRef.current.get(selectedNode.id)?.body)
       : false
 
+    const canvasBg =
+      theme === 'dark'
+        ? `rgba(15, 23, 42, ${surfaceAlpha})`
+        : `rgba(248, 250, 252, ${surfaceAlpha})`
+
     return (
-      <div className="relative h-full w-full overflow-hidden bg-slate-50 dark:bg-slate-900">
+      <div
+        className={`pj-surface-transition relative h-full w-full overflow-hidden ${
+          surfaceAlpha < 0.95 ? 'paijie-mindmap-translucent' : ''
+        }`}
+        style={{ backgroundColor: canvasBg }}
+      >
         <div ref={containerRef} className="paijie-mindmap-host" />
 
         {/* Bottom-left zoom & center toolbar */}
