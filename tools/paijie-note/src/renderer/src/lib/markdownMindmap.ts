@@ -330,8 +330,23 @@ export function markdownToMindData(
 }
 
 /**
- * Serialize MindElixirData back into clean Markdown while preserving
- * heading/list styles, task checkboxes, frontmatter, and node body notes.
+ * Sanitize a node's structural topic line so internal newlines cannot break
+ * out of a Markdown heading or list item on round-trip.
+ */
+function sanitizeSingleLineTopic(raw: string): string {
+  return raw
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(' ')
+    .trim()
+}
+
+/**
+ * Serialize MindElixirData back into clean Markdown while guaranteeing strict
+ * tree-isomorphic round-trip closure: markdownToMindData(mindDataToMarkdown(T))
+ * always preserves every node's parent, depth, sibling order, checkbox, and body.
  */
 export function mindDataToMarkdown(
   mindData: MindElixirData,
@@ -346,7 +361,7 @@ export function mindDataToMarkdown(
     output.push('')
   }
 
-  const rootTopic = (root.topic || '').trim() || '未命名笔记'
+  const rootTopic = sanitizeSingleLineTopic(root.topic || '') || '未命名笔记'
   const keepImplicit =
     Boolean(rootMeta?.implicitRoot) && rootTopic === (rootMeta?.originalRootTopic ?? rootTopic)
 
@@ -368,48 +383,72 @@ export function mindDataToMarkdown(
     parentHeadingLevel: number,
     listDepth: number
   ): void {
-    // Check if any sibling already uses heading style
-    const hasHeadingSibling = nodes.some((n) => metaById.get(n.id)?.kind === 'heading')
-    const hasListSibling = nodes.some((n) => metaById.get(n.id)?.kind === 'list')
+    if (nodes.length === 0) return
 
+    const canEmitHeadingHere = parentKind === 'heading' && parentHeadingLevel < 6
+    const nextHeadingLevel = Math.min(6, Math.max(2, parentHeadingLevel + 1))
+
+    // Step 1: Determine each sibling's preferred kind based on metadata and sibling context
+    const hasHeadingMeta = nodes.some((n) => metaById.get(n.id)?.kind === 'heading')
+    const hasListMeta = nodes.some((n) => metaById.get(n.id)?.kind === 'list')
+
+    const resolvedKinds: Array<'heading' | 'list'> = nodes.map((node) => {
+      const meta = metaById.get(node.id)
+      const parsedTopic = stripCheckboxPrefix(sanitizeSingleLineTopic(node.topic || ''))
+
+      // Task checkboxes can only be represented as list items in Markdown
+      if (parsedTopic.checkbox) return 'list'
+      // Descendants of a list item MUST always stay list items (a heading would break out of the list)
+      if (!canEmitHeadingHere) return 'list'
+
+      if (meta) {
+        return meta.kind
+      }
+      if (hasHeadingMeta && !hasListMeta) {
+        return 'heading'
+      }
+      if (hasListMeta) {
+        return 'list'
+      }
+      // Brand-new branch under H1/H2 defaults to heading (## / ###), deeper defaults to list
+      return parentHeadingLevel < 3 ? 'heading' : 'list'
+    })
+
+    // Step 2: Enforce Markdown Structural Closure Invariant:
+    // Under a heading parent, a list item can NEVER follow a heading sibling, because on
+    // re-parse Markdown attaches trailing list items to that heading instead of the parent.
+    // Therefore, any sibling appearing BEFORE the last list sibling MUST serialize as a list item.
+    let lastListIndex = -1
+    for (let i = resolvedKinds.length - 1; i >= 0; i--) {
+      if (resolvedKinds[i] === 'list') {
+        lastListIndex = i
+        break
+      }
+    }
+    if (lastListIndex >= 0) {
+      for (let i = 0; i < lastListIndex; i++) {
+        resolvedKinds[i] = 'list'
+      }
+    }
+
+    // Step 3: Emit each sibling using the guaranteed round-trip-safe kind & strict hierarchy level
     for (let idx = 0; idx < nodes.length; idx++) {
       const node = nodes[idx]
       const meta = metaById.get(node.id)
-      const parsedTopic = stripCheckboxPrefix(node.topic || '')
-
-      // Determine whether this node should serialize as heading or list item
-      let kind: 'heading' | 'list'
-      let headingLevel = Math.min(6, parentHeadingLevel + 1)
-
-      if (meta) {
-        kind = meta.kind
-        if (meta.kind === 'heading' && meta.headingLevel) {
-          headingLevel = Math.min(6, Math.max(1, meta.headingLevel))
-        }
-      } else if (parentKind === 'list') {
-        kind = 'list'
-      } else if (hasHeadingSibling && !hasListSibling && parentHeadingLevel < 6) {
-        kind = 'heading'
-      } else if (hasListSibling) {
-        kind = 'list'
-      } else if (parentHeadingLevel < 3) {
-        // Brand-new top-level (##) or second-level (###) branch under a heading
-        kind = 'heading'
-      } else {
-        kind = 'list'
-      }
+      const parsedTopic = stripCheckboxPrefix(sanitizeSingleLineTopic(node.topic || ''))
+      const kind = resolvedKinds[idx]
 
       if (kind === 'heading') {
         if (output.length > 0 && output[output.length - 1] !== '') {
           output.push('')
         }
-        output.push(`${'#'.repeat(headingLevel)} ${parsedTopic.text || '新主题'}`)
+        output.push(`${'#'.repeat(nextHeadingLevel)} ${parsedTopic.text || '新主题'}`)
         if (meta?.body) {
           output.push('')
           output.push(meta.body)
         }
         if (node.children && node.children.length > 0) {
-          renderChildren(node.children, 'heading', headingLevel, 0)
+          renderChildren(node.children, 'heading', nextHeadingLevel, 0)
         }
       } else {
         // Add a blank line between a heading/body and the start of a top-level list
@@ -444,7 +483,9 @@ export function mindDataToMarkdown(
     }
   }
 
-  renderChildren(children, 'heading', keepImplicit ? 0 : 1, 0)
+  // Note: When keepImplicit is true, start at parentHeadingLevel = 1 so top-level heading children
+  // always emit as ## (never # H1, which would hijack the implicit root on reload).
+  renderChildren(children, 'heading', 1, 0)
 
   // Clean up trailing/excessive blank lines and ensure trailing newline
   const joined = output

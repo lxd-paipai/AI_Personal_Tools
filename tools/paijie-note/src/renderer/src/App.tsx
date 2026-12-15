@@ -126,12 +126,59 @@ export default function App() {
     }
   }, [])
 
-  // Subscribe to window state updates
+  const contentRef = useRef(content)
+  contentRef.current = content
+  const savedContentRef = useRef(savedContent)
+  savedContentRef.current = savedContent
+  const filePathRef = useRef(filePath)
+  filePathRef.current = filePath
+  const isDirtyRef = useRef(isDirty)
+  isDirtyRef.current = isDirty
+  const autoSaveRef = useRef(autoSave)
+  autoSaveRef.current = autoSave
+
+  const updateContent = useCallback((next: string) => {
+    contentRef.current = next
+    isDirtyRef.current = next !== savedContentRef.current
+    setContent(next)
+  }, [])
+
+  const flushPendingSave = useCallback(async () => {
+    mindMapRef.current?.commitPendingEdit()
+    const currentPath = filePathRef.current
+    const currentText = contentRef.current
+    if (!currentPath) {
+      await window.paijieAPI.saveDraft(currentText)
+      return
+    }
+    if (autoSaveRef.current && isDirtyRef.current) {
+      const res = await window.paijieAPI.saveFile(currentPath, currentText)
+      if (res.ok) {
+        setSavedContent(currentText)
+      }
+    }
+  }, [])
+
+  // Subscribe to window state updates (and flush pending edits on blur for zero-loss saving)
   useEffect(() => {
     return window.paijieAPI.onWindowStateChange((next) => {
-      setWindowState(next)
+      setWindowState((prev) => {
+        if (prev.isFocused && !next.isFocused) {
+          void flushPendingSave()
+        }
+        return next
+      })
     })
-  }, [])
+  }, [flushPendingSave])
+
+  // Flush pending edits before page/window unload
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      void flushPendingSave()
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [flushPendingSave])
 
   // Subscribe to external file changes
   useEffect(() => {
@@ -236,27 +283,29 @@ export default function App() {
   }, [content, fileName, filePath, showToast, flashSaved])
 
   const handleSave = useCallback(async () => {
+    mindMapRef.current?.commitPendingEdit()
+    const latestContent = contentRef.current
     if (!filePath) {
       await handleSaveAs()
       return
     }
-    const res = await window.paijieAPI.saveFile(filePath, content)
+    const res = await window.paijieAPI.saveFile(filePath, latestContent)
     if (!res.ok) {
       showToast(res.error || '保存失败')
       return
     }
-    setSavedContent(content)
+    setSavedContent(latestContent)
     setExternalUpdate(null)
     flashSaved('已保存')
-  }, [content, filePath, handleSaveAs, showToast, flashSaved])
+  }, [filePath, handleSaveAs, showToast, flashSaved])
 
-  // Auto-save bound local file or persist untitled scratchpad draft
+  // Auto-save bound local file (500ms) or persist untitled scratchpad draft (300ms)
   useEffect(() => {
     if (!ready) return
     if (!filePath) {
       const timer = window.setTimeout(() => {
         window.paijieAPI.saveDraft(content)
-      }, 600)
+      }, 300)
       return () => window.clearTimeout(timer)
     }
 
@@ -267,18 +316,20 @@ export default function App() {
           setSavedContent(content)
           flashSaved('已自动保存')
         }
-      }, 1400)
+      }, 500)
       return () => window.clearTimeout(timer)
     }
     return undefined
   }, [ready, filePath, content, autoSave, isDirty, flashSaved])
 
   const handleViewModeChange = useCallback((mode: ViewMode) => {
+    mindMapRef.current?.commitPendingEdit()
     setViewMode(mode)
     window.paijieAPI.updateSettings({ viewMode: mode })
   }, [])
 
   const handleToggleModeCycle = useCallback(() => {
+    mindMapRef.current?.commitPendingEdit()
     setViewMode((prev) => {
       const next: ViewMode = prev === 'markdown' ? 'mindmap' : 'markdown'
       window.paijieAPI.updateSettings({ viewMode: next })
@@ -454,7 +505,10 @@ export default function App() {
         onOpenHelp={() => setHelpOpen(true)}
         onMinimize={() => window.paijieAPI.minimizeWindow()}
         onToggleMaximize={() => window.paijieAPI.toggleMaximizeWindow()}
-        onClose={() => window.paijieAPI.closeWindow()}
+        onClose={async () => {
+          await flushPendingSave()
+          await window.paijieAPI.closeWindow()
+        }}
       />
 
       <ActionBar
@@ -528,7 +582,7 @@ export default function App() {
           <MarkdownEditor
             ref={editorRef}
             value={content}
-            onChange={setContent}
+            onChange={updateContent}
             subMode={markdownSubMode}
             theme={theme}
             surfaceAlpha={effectiveBgAlpha}
@@ -544,7 +598,7 @@ export default function App() {
             direction={mindMapDirection}
             theme={theme}
             surfaceAlpha={effectiveBgAlpha}
-            onMarkdownChange={setContent}
+            onMarkdownChange={updateContent}
           />
         )}
 
@@ -554,7 +608,7 @@ export default function App() {
               <MarkdownEditor
                 ref={editorRef}
                 value={content}
-                onChange={setContent}
+                onChange={updateContent}
                 subMode="edit"
                 theme={theme}
                 surfaceAlpha={effectiveBgAlpha}
@@ -569,7 +623,7 @@ export default function App() {
                 direction={mindMapDirection}
                 theme={theme}
                 surfaceAlpha={effectiveBgAlpha}
-                onMarkdownChange={setContent}
+                onMarkdownChange={updateContent}
               />
             </div>
           </div>

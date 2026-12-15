@@ -11,6 +11,7 @@ import {
 export interface MindMapViewHandle {
   exportImage: (format: 'png' | 'svg') => Promise<string | null>
   centerMap: () => void
+  commitPendingEdit: () => void
 }
 
 interface MindMapViewProps {
@@ -380,6 +381,12 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
       centerMap: () => {
         mindRef.current?.toCenter()
       },
+      commitPendingEdit: () => {
+        const activeInput = mindRef.current?.el.querySelector('#input-box') as HTMLElement | null
+        if (activeInput) {
+          activeInput.blur()
+        }
+      },
       exportImage: async (format) => {
         const mind = mindRef.current
         if (!mind) return null
@@ -434,6 +441,23 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
 
       mind.init(parsed.mindData)
       mindRef.current = mind
+
+      // MindElixir's undo/redo calls refresh() without emitting an 'operation' event;
+      // wrap them so Ctrl+Z / Ctrl+Y in Mind Map mode immediately syncs back to Markdown.
+      const origUndo = mind.undo?.bind(mind)
+      if (origUndo) {
+        mind.undo = () => {
+          origUndo()
+          syncMindToMarkdown()
+        }
+      }
+      const origRedo = mind.redo?.bind(mind)
+      if (origRedo) {
+        mind.redo = () => {
+          origRedo()
+          syncMindToMarkdown()
+        }
+      }
 
       setTimeout(() => {
         mind.toCenter()
@@ -522,6 +546,11 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
       mind.map.addEventListener('keydown', handleMapKeyDownCapture, true)
 
       return () => {
+        // Flush any in-progress inline node edit before unmounting / switching modes
+        const activeInput = mind.el?.querySelector('#input-box') as HTMLElement | null
+        if (activeInput) {
+          activeInput.blur()
+        }
         if (layoutRafRef.current) cancelAnimationFrame(layoutRafRef.current)
         clearReplacingState(false)
         mind.map.removeEventListener('keydown', handleMapKeyDownCapture, true)
