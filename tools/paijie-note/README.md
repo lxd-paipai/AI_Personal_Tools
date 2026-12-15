@@ -43,7 +43,7 @@
 
 ## 下载与安装（Windows & macOS）
 
-前往本仓库的 [GitHub Releases](https://github.com/lxd-paipai/AI_Personal_Tools/releases) 下载对应平台最新安装包：
+前往本仓库的 [GitHub Releases](https://github.com/lxd-paipai/AI_Personal_Tools/releases) 下载对应平台最新安装包（按仓库规范，每个工具的 Releases 仅保留最新的 2 个版本安装包，历史源码可通过 Git 标签追溯）：
 
 ### Windows
 - **安装版**：下载 `PaiJieNote-<version>-win-x64-setup.exe`，双击按向导安装（支持自选路径与桌面快捷方式）。

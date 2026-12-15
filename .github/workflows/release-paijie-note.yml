@@ -77,6 +77,11 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/paijie-note-v')
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout release helper scripts
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+
       - name: Download all platform artifacts
         uses: actions/download-artifact@v4
         with:
@@ -103,3 +108,11 @@ jobs:
             - `*-mac-arm64.dmg`：Apple Silicon（M1 / M2 / M3 / M4 系列芯片）
             - `*-mac-x64.dmg`：Intel 芯片 Mac
             - 首次启动未签名应用若提示“无法验证开发者”或“已损坏”，请参考 `tools/paijie-note/README.md` 中的 macOS 放行命令：`xattr -cr /Applications/派捷笔记.app`
+
+      - name: Prune older releases (keep latest 2 versions)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TOOL_TAG_PREFIX: paijie-note-v
+          KEEP_COUNT: '2'
+        run: node .github/scripts/prune-github-releases.mjs
