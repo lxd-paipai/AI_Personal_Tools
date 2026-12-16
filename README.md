@@ -19,6 +19,7 @@
 | 工具名称 | 定位说明 | 核心特性 | 当前状态 |
 | :--- | :--- | :--- | :--- |
 | [派捷笔记](./tools/paijie-note/README.md) | 可固定在桌面最上层的轻量笔记软件 | 窗口置顶、双模式透明度与失焦半透、Markdown / 思维导图双向编辑与双栏联动、本地文件读写与双端支持（Win/macOS） | ✅ 可用 (`v0.2.3`) |
+| [派享](./tools/paixiang/README.md) | 免费远程资源共享与混合微应用门户 | 6 位提取码文件/文本快递、安全在线预览、内置插件微应用（短链工坊 / Markdown 快展）、外部服务聚合与反向代理网关、Cloudflare Workers / Docker 双模式部署与 Win/macOS CLI | ✅ 可用 (`v0.1.0`) |
 | 更多工具 | 结合日常工作与学习需求持续补充 | 待定 | 💡 构思中 |
 
 ---
@@ -60,10 +61,14 @@ AI_Personal_Tools/
 ├── docs/
 │   └── updates/                        # 仓库级大模块更新文档
 └── tools/                              # 个人工具集合目录
-    └── paijie-note/                    # 派捷笔记：桌面置顶 Markdown & 思维导图笔记软件
-        ├── README.md                   # 工具设计、快捷键与 Win/macOS 安装指引
+    ├── paijie-note/                    # 派捷笔记：桌面置顶 Markdown & 思维导图笔记软件
+    │   ├── README.md                   # 工具设计、快捷键与 Win/macOS 安装指引
+    │   ├── docs/updates/               # 工具级大模块更新文档
+    │   └── ...                         # 工具源码、测试与双端打包配置
+    └── paixiang/                       # 派享：免费远程资源共享与混合微应用门户
+        ├── README.md                   # 免费远程部署（Cloudflare / Docker / Tunnel）与 Win/macOS CLI 指引
         ├── docs/updates/               # 工具级大模块更新文档
-        └── ...                         # 工具源码、测试与双端打包配置
+        └── ...                         # 双模式服务端、微应用插件、React 门户与跨平台 CLI 源码
 ```
 
 ---

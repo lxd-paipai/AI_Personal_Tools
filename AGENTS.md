@@ -17,6 +17,7 @@
   - `tools/<tool-name>/`：每个独立工具拥有各自的子目录，内部包含独立的 `README.md`、源代码、构建配置及 `docs/updates/` 更新文档目录。
 - **当前已有工具**：
   - **派捷笔记（`tools/paijie-note/`）**：支持窗口固定到桌面最上层（Always on Top）、透明度调节、Markdown 与思维导图双向编辑及双栏联动、本地 `.md` 文件读取保存与 Windows/macOS 双端发布。
+  - **派享（`tools/paixiang/`）**：面向个人的免费远程资源共享与混合微应用门户，采用 Cloudflare Workers（D1 / 可选 R2）与 Node.js / Docker 双模式架构，提供文件快递提取码、安全在线预览、内置微应用插件、外部服务聚合与反向代理网关，以及 Windows/macOS 双端 CLI 便携发布。
 
 ---
 

@@ -1,0 +1,128 @@
+name: Build & Release 派享 (Win + macOS)
+
+on:
+  push:
+    tags:
+      - 'paixiang-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+            package_script: package:win
+            artifact_glob: tools/paixiang/release/*-win-x64.zip
+          - os: macos-latest
+            platform: mac
+            package_script: package:mac
+            artifact_glob: tools/paixiang/release/*-mac-universal.tar.gz
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: tools/paixiang/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: tools/paixiang
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Cloudflare Worker types
+        working-directory: tools/paixiang
+        run: pnpm run cf:types
+
+      - name: Typecheck
+        working-directory: tools/paixiang
+        run: pnpm run typecheck
+
+      - name: Run unit & integration tests
+        working-directory: tools/paixiang
+        run: pnpm test
+
+      - name: Build web client, Node server & CLI
+        working-directory: tools/paixiang
+        run: pnpm run build
+
+      - name: CLI smoke check
+        working-directory: tools/paixiang
+        run: node dist/cli.mjs --version
+
+      - name: Package portable bundle (${{ matrix.platform }})
+        working-directory: tools/paixiang
+        run: pnpm run ${{ matrix.package_script }}
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: paixiang-${{ matrix.platform }}
+          path: ${{ matrix.artifact_glob }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/paixiang-v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release helper scripts
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: List artifacts
+        run: ls -lh release-artifacts
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: 派享 ${{ github.ref_name }}
+          generate_release_notes: true
+          files: release-artifacts/*
+          body: |
+            ## 派享（PaiXiang）双平台便携产物（CLI + 独立服务端）
+
+            面向个人的免费远程资源共享与混合微应用门户，支持 Cloudflare Workers 免费云端部署、Docker / Hugging Face Spaces / Render 免费容器部署，以及 Windows & macOS 本地一键启动与命令行快捷分享。
+
+            ### Windows 使用说明
+            - 下载 `paixiang-*-win-x64.zip` 解压即可（需本地已安装 Node.js 20+，免 `npm install`）。
+            - 双击 `start-paixiang-server.bat` 启动本地服务端，或在终端使用 `paixiang.cmd login / share / ls / status`。
+
+            ### macOS 使用说明（Apple Silicon & Intel 通用）
+            - 下载 `paixiang-*-mac-universal.tar.gz` 解压即可（需本地已安装 Node.js 20+，免 `npm install`）。
+            - 终端执行 `./paixiang serve` 启动本地服务端，或执行 `./paixiang login` / `./paixiang share` 连接远程 Cloudflare/Docker 实例。
+
+            ### 免费远程云端部署
+            - 完整 Cloudflare Workers（免绑卡 D1 / 10GB 免费 R2）与 Docker / Hugging Face Spaces 部署步骤请见 `tools/paixiang/README.md`。
+
+      - name: Prune older releases (keep latest 2 versions)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TOOL_TAG_PREFIX: paixiang-v
+          KEEP_COUNT: '2'
+        run: node .github/scripts/prune-github-releases.mjs

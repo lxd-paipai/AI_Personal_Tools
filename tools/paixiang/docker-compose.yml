@@ -1,0 +1,19 @@
+services:
+  paixiang:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: paixiang
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8787}:7860"
+    environment:
+      PORT: "7860"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-change-me-in-production}"
+      SITE_TITLE: "${SITE_TITLE:-派享 · PaiXiang}"
+      SITE_SUBTITLE: "${SITE_SUBTITLE:-个人免费资源共享与微应用门户}"
+      DATA_DIR: "/app/data"
+      MAX_LOCAL_FILE_MB: "${MAX_LOCAL_FILE_MB:-100}"
+      ALLOW_PRIVATE_PROXY: "${ALLOW_PRIVATE_PROXY:-false}"
+    volumes:
+      - ./data:/app/data

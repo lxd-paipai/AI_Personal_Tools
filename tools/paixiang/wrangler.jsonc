@@ -1,0 +1,46 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "paixiang",
+  "main": "src/entries/worker.ts",
+  "compatibility_date": "2026-12-16",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05
+    }
+  },
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/go/*", "/proxy/*"]
+  },
+  "vars": {
+    "SITE_TITLE": "派享 · PaiXiang",
+    "SITE_SUBTITLE": "个人免费资源共享与微应用门户",
+    "MAX_D1_FILE_MB": "4",
+    "MAX_R2_FILE_MB": "50",
+    "ALLOW_PRIVATE_PROXY": "false"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "paixiang-db",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ]
+  // 可选：如需 10GB 免费大文件存储（需在 Cloudflare 后台开通 R2），取消下面注释并创建名为 paixiang-files 的 Bucket：
+  // ,"r2_buckets": [
+  //   {
+  //     "binding": "BUCKET",
+  //     "bucket_name": "paixiang-files"
+  //   }
+  // ]
+}
