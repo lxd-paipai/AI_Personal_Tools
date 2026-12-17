@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
   Columns2,
+  Command,
   Droplets,
   FileText,
+  Focus,
   HelpCircle,
   Maximize2,
   Minimize2,
@@ -25,6 +27,7 @@ interface TitleBarProps {
   opacity: number
   opacityMode: OpacityMode
   autoDimOnBlur: boolean
+  focusMode: boolean
   theme: ThemeMode
   isMaximized: boolean
   platform: string
@@ -33,6 +36,8 @@ interface TitleBarProps {
   onOpacityChange: (value: number) => void
   onOpacityModeChange: (mode: OpacityMode) => void
   onAutoDimChange: (enabled: boolean) => void
+  onToggleFocusMode: () => void
+  onOpenCommandPalette: () => void
   onToggleTheme: () => void
   onOpenHelp: () => void
   onMinimize: () => void
@@ -49,6 +54,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   opacity,
   opacityMode,
   autoDimOnBlur,
+  focusMode,
   theme,
   isMaximized,
   platform,
@@ -57,6 +63,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   onOpacityChange,
   onOpacityModeChange,
   onAutoDimChange,
+  onToggleFocusMode,
+  onOpenCommandPalette,
   onToggleTheme,
   onOpenHelp,
   onMinimize,
@@ -105,6 +113,10 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
   return (
     <header
+      onDoubleClick={(e) => {
+        if ((e.target as HTMLElement).closest('.app-no-drag')) return
+        onToggleMaximize()
+      }}
       className={`app-drag h-10 shrink-0 flex items-center justify-between gap-2 border-b px-2.5 transition-colors ${
         isMac ? 'pl-[76px]' : 'pl-3'
       } bg-slate-50 border-slate-200 text-slate-700 dark:bg-slate-900 dark:border-slate-800 dark:text-slate-200`}
@@ -151,8 +163,39 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         })}
       </div>
 
-      {/* Right: Pin, Opacity, Theme & Window Controls */}
+      {/* Right: Command, Focus, Opacity, Pin, Theme, Help & Window Controls */}
       <div className="app-no-drag flex items-center gap-1 flex-1 justify-end">
+        {/* Command Palette Trigger */}
+        <button
+          type="button"
+          onClick={onOpenCommandPalette}
+          title={`命令面板 (${isMac ? '⌘K' : 'Ctrl+K'})`}
+          className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-md text-xs text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800 transition-colors"
+        >
+          <Command className="w-3.5 h-3.5" />
+          <span className="hidden lg:inline text-[11px] font-mono opacity-80">
+            {isMac ? '⌘K' : 'Ctrl+K'}
+          </span>
+        </button>
+
+        {/* Focus Mode Toggle */}
+        <button
+          type="button"
+          onClick={onToggleFocusMode}
+          title={
+            focusMode
+              ? `退出专注模式 (${isMac ? '⌘⇧F' : 'Ctrl+Shift+F'})`
+              : `专注模式：隐藏工具条与状态栏 (${isMac ? '⌘⇧F' : 'Ctrl+Shift+F'})`
+          }
+          className={`p-1.5 rounded-md transition-colors ${
+            focusMode
+              ? 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200/80 dark:bg-indigo-500/25 dark:text-indigo-300'
+              : 'text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800'
+          }`}
+        >
+          <Focus className="w-3.5 h-3.5" />
+        </button>
+
         {/* Opacity control */}
         <div className="relative" ref={popoverRef}>
           <button

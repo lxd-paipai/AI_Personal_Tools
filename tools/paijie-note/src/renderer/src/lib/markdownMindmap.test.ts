@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { MindElixirData, NodeObj } from 'mind-elixir'
-import { countMindNodes, markdownToMindData, mindDataToMarkdown } from './markdownMindmap'
+import {
+  countMindNodes,
+  estimateMarkdownNodeCount,
+  markdownToMindData,
+  mindDataToMarkdown
+} from './markdownMindmap'
 
 interface TreeShape {
   topic: string
@@ -331,6 +336,25 @@ describe('markdownMindmap bidirectional converter', () => {
       const md = mindDataToMarkdown(parsed.mindData, parsed.metaById)
       const reparsed = markdownToMindData(md)
       expect(toShape(reparsed.mindData.nodeData)).toEqual(expected)
+    }
+  })
+
+  it('does not confuse leading Markdown horizontal rules (---) with YAML frontmatter', () => {
+    const md = ['---', '', '# 标题正文', '', '- 要点一', '', '---', '', '- 要点二', ''].join('\n')
+    const parsed = markdownToMindData(md)
+    expect(parsed.mindData.nodeData.topic).toBe('标题正文')
+    expect(parsed.metaById.get(parsed.mindData.nodeData.id)?.frontmatter).toBeUndefined()
+    expect(parsed.mindData.nodeData.children?.map((c) => c.topic)).toEqual(['要点一', '要点二'])
+  })
+
+  it('estimateMarkdownNodeCount matches full parser nodeCount', () => {
+    const samples = [
+      '# 根\n\n## A\n- 1\n  - 2\n## B\n- 3\n',
+      '---\ntitle: demo\n---\n\n# 根\n- [ ] 任务\n```md\n# 注释\n- 假列表\n```\n',
+      '## 无H1分支一\n- 条目\n## 无H1分支二\n'
+    ]
+    for (const s of samples) {
+      expect(estimateMarkdownNodeCount(s)).toBe(markdownToMindData(s).nodeCount)
     }
   })
 })

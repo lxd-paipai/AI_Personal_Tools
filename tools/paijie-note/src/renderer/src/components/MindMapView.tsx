@@ -1,6 +1,6 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import MindElixir, { type MindElixirInstance, type NodeObj, type Theme } from 'mind-elixir'
-import { Crosshair, FileText, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Crosshair, FileText, Maximize2, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { MindMapDirection, ThemeMode } from '@shared/types'
 import {
   markdownToMindData,
@@ -565,19 +565,32 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
 
-    // Refresh MindElixir when Markdown changes from outside (e.g. MD editor or file open)
+    // Debounced refresh when Markdown changes from outside (e.g. split-view typing),
+    // preserving zoom scale to eliminate flicker while typing in the Markdown pane.
     useEffect(() => {
       const mind = mindRef.current
       if (!mind) return
       if (lastEmittedMdRef.current !== null && markdown === lastEmittedMdRef.current) {
         return
       }
-      lastEmittedMdRef.current = null
-      const parsed = markdownToMindData(markdown, fallbackRootTitle)
-      metaByIdRef.current = parsed.metaById
-      mind.refresh(parsed.mindData)
-      setSelectedNode(null)
-      setNoteDrawerOpen(false)
+      const timer = window.setTimeout(() => {
+        const activeMind = mindRef.current
+        if (!activeMind) return
+        if (lastEmittedMdRef.current !== null && markdown === lastEmittedMdRef.current) {
+          return
+        }
+        lastEmittedMdRef.current = null
+        const prevScale = activeMind.scaleVal || 1
+        const parsed = markdownToMindData(markdown, fallbackRootTitle)
+        metaByIdRef.current = parsed.metaById
+        activeMind.refresh(parsed.mindData)
+        if (prevScale !== 1) {
+          activeMind.scale(prevScale)
+        }
+        setSelectedNode(null)
+        setNoteDrawerOpen(false)
+      }, 180)
+      return () => window.clearTimeout(timer)
     }, [markdown, fallbackRootTitle])
 
     // Sync layout direction
@@ -805,11 +818,26 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
           <button
             type="button"
             onClick={() => {
+              mindRef.current?.scaleFit()
+              setTimeout(() => {
+                if (mindRef.current) {
+                  setScaleValue(Math.round((mindRef.current.scaleVal || 1) * 100) / 100)
+                }
+              }, 30)
+            }}
+            title="自适应画布查看全图"
+            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               mindRef.current?.scale(1)
               setScaleValue(1)
               mindRef.current?.toCenter()
             }}
-            title="居中并重置缩放"
+            title="居中并重置 100%"
             className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
           >
             <Crosshair className="w-3.5 h-3.5" />

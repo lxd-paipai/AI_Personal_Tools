@@ -45,6 +45,8 @@ export const HelpModal: React.FC<HelpModalProps> = ({
     {
       title: '窗口与悬浮控制',
       items: [
+        { label: '打开快捷命令面板', keys: `${mod} + K` },
+        { label: '切换专注模式（隐藏工具栏与状态栏）', keys: `${mod} + ${shift} + F` },
         { label: '全局呼出 / 隐藏窗口', keys: `${mod} + ${alt} + P` },
         { label: '切换窗口置顶', keys: `${mod} + ${shift} + T` },
         { label: '打开 / 关闭快速上手', keys: `F1 或 ${mod} + /` }
@@ -67,7 +69,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
       items: [
         { label: '新建 / 打开本地文件', keys: `${mod} + N / O` },
         { label: '保存 / 另存为', keys: `${mod} + S / ${mod} + ${shift} + S` },
-        { label: '加粗 / 斜体 / 行内代码', keys: `${mod} + B / I / \`` }
+        { label: '加粗 / 斜体 / 删除线 / 行内代码', keys: `${mod} + B / I / ${shift}+X / \`` }
       ]
     }
   ]
@@ -90,7 +92,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-semibold">派捷笔记 · 快速上手</h2>
                 <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-blue-50 text-blue-600 dark:bg-blue-950/70 dark:text-sky-300">
-                  v0.2.3
+                  v0.3.0
                 </span>
               </div>
             </div>

@@ -20,6 +20,7 @@ let tray: Tray | null = null
 let store: SettingsStore | null = null
 const fileService = new FileService()
 let isQuitting = false
+let isFlushInProgress = false
 let isWindowFocused = true
 let pendingOpenFilePath: string | null = null
 
@@ -156,6 +157,38 @@ function toggleWindowVisibility(): void {
   }
 }
 
+function flushRendererBeforeQuit(onDone: () => void): void {
+  if (!mainWindow || mainWindow.isDestroyed() || isFlushInProgress) {
+    onDone()
+    return
+  }
+  isFlushInProgress = true
+  let settled = false
+  const finish = () => {
+    if (settled) return
+    settled = true
+    ipcMain.removeListener('app:flush-complete', finish)
+    clearTimeout(timer)
+    isFlushInProgress = false
+    onDone()
+  }
+  const timer = setTimeout(finish, 800)
+  ipcMain.once('app:flush-complete', finish)
+  try {
+    mainWindow.webContents.send('app:request-flush')
+  } catch {
+    finish()
+  }
+}
+
+function quitGracefully(): void {
+  if (isQuitting) return
+  flushRendererBeforeQuit(() => {
+    isQuitting = true
+    app.quit()
+  })
+}
+
 function updateTrayMenu(): void {
   if (!tray) return
   const pinned = mainWindow && !mainWindow.isDestroyed() ? mainWindow.isAlwaysOnTop() : true
@@ -205,10 +238,7 @@ function updateTrayMenu(): void {
     { type: 'separator' },
     {
       label: '退出派捷笔记',
-      click: () => {
-        isQuitting = true
-        app.quit()
-      }
+      click: () => quitGracefully()
     }
   ])
   tray.setContextMenu(contextMenu)
@@ -257,10 +287,7 @@ function setupApplicationMenu(): void {
               {
                 label: '退出派捷笔记',
                 accelerator: 'Command+Q',
-                click: () => {
-                  isQuitting = true
-                  app.quit()
-                }
+                click: () => quitGracefully()
               }
             ]
           }
@@ -269,16 +296,16 @@ function setupApplicationMenu(): void {
     {
       label: '文件',
       submenu: [
-        { label: '新建笔记', accelerator: 'CommandOrControl+N', click: () => sendCmd('new-file') },
-        { label: '打开文件...', accelerator: 'CommandOrControl+O', click: () => sendCmd('open-file') },
-        { label: '保存', accelerator: 'CommandOrControl+S', click: () => sendCmd('save-file') },
-        {
-          label: '另存为...',
-          accelerator: 'CommandOrControl+Shift+S',
-          click: () => sendCmd('save-file-as')
-        },
+        // Application-level shortcuts are handled uniformly in the renderer to prevent
+        // duplicate firing (e.g. Ctrl/Cmd+M or Ctrl/Cmd+Shift+T toggling twice).
+        { label: '新建笔记', click: () => sendCmd('new-file') },
+        { label: '打开文件...', click: () => sendCmd('open-file') },
+        { label: '保存', click: () => sendCmd('save-file') },
+        { label: '另存为...', click: () => sendCmd('save-file-as') },
         { type: 'separator' },
-        isMac ? { role: 'close', label: '关闭窗口' } : { role: 'quit', label: '退出' }
+        isMac
+          ? { role: 'close', label: '关闭窗口' }
+          : { label: '退出', click: () => quitGracefully() }
       ]
     },
     {
@@ -296,19 +323,16 @@ function setupApplicationMenu(): void {
     {
       label: '视图',
       submenu: [
+        { label: '命令面板', click: () => sendCmd('command-palette') },
+        { label: '切换专注模式', click: () => sendCmd('toggle-focus-mode') },
         {
           label: '切换置顶',
-          accelerator: 'CommandOrControl+Shift+T',
           click: () => {
             if (!mainWindow || mainWindow.isDestroyed()) return
             applyAlwaysOnTop(mainWindow, !mainWindow.isAlwaysOnTop())
           }
         },
-        {
-          label: '切换 Markdown / 思维导图模式',
-          accelerator: 'CommandOrControl+M',
-          click: () => sendCmd('toggle-mode')
-        },
+        { label: '切换 Markdown / 思维导图模式', click: () => sendCmd('toggle-mode') },
         { type: 'separator' },
         { role: 'toggleDevTools', label: '开发者工具' }
       ]
@@ -410,6 +434,11 @@ function createWindow(): void {
     if (!isQuitting && isMac) {
       event.preventDefault()
       mainWindow?.hide()
+      return
+    }
+    if (!isQuitting && !isMac) {
+      event.preventDefault()
+      quitGracefully()
     }
   })
 
@@ -569,12 +598,6 @@ function registerIpcHandlers(): void {
     const result = fileService.saveFile(filePath, content)
     if (result.ok && result.filePath) {
       store!.addRecentFile(result.filePath)
-      fileService.watchFile(result.filePath, (changedPath, updatedContent) => {
-        mainWindow?.webContents.send('file:external-change', {
-          filePath: changedPath,
-          content: updatedContent
-        })
-      })
     }
     return result
   })

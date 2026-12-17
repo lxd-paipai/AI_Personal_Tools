@@ -1,7 +1,38 @@
 import { BrowserWindow, dialog } from 'electron'
-import { existsSync, FSWatcher, readFileSync, statSync, watch, writeFileSync } from 'fs'
-import { basename, extname } from 'path'
+import {
+  existsSync,
+  FSWatcher,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  watch,
+  writeFileSync
+} from 'fs'
+import { basename, dirname, extname, join } from 'path'
 import type { FileOpenResult, FileSaveResult } from '../shared/types'
+
+const MAX_TEXT_FILE_BYTES = 10 * 1024 * 1024 // 10 MB safety guard
+const ALLOWED_TEXT_EXTS = new Set([
+  '.md',
+  '.markdown',
+  '.mdown',
+  '.mkd',
+  '.txt',
+  '.json',
+  '.yaml',
+  '.yml',
+  '.csv',
+  '.log'
+])
+
+export function isLikelyBinaryBuffer(buf: Buffer): boolean {
+  const sampleLen = Math.min(buf.length, 4096)
+  for (let i = 0; i < sampleLen; i++) {
+    if (buf[i] === 0) return true
+  }
+  return false
+}
 
 export class FileService {
   private watcher: FSWatcher | null = null
@@ -35,7 +66,19 @@ export class FileService {
       if (!stat.isFile()) {
         return { ok: false, error: '所选路径不是普通文件' }
       }
-      const content = readFileSync(filePath, 'utf-8')
+      if (stat.size > MAX_TEXT_FILE_BYTES) {
+        return { ok: false, error: '文件超过 10MB，暂不支持作为笔记直接打开' }
+      }
+      const ext = extname(filePath).toLowerCase()
+      const rawBuf = readFileSync(filePath)
+      if (ext && !ALLOWED_TEXT_EXTS.has(ext) && isLikelyBinaryBuffer(rawBuf)) {
+        return { ok: false, error: `不支持打开二进制文件（${ext}），请选择 Markdown 或纯文本文件` }
+      }
+      if (isLikelyBinaryBuffer(rawBuf)) {
+        return { ok: false, error: '检测到二进制文件内容，请选择 Markdown 或纯文本文件' }
+      }
+      // Strip UTF-8 BOM if present to keep Markdown heading/frontmatter detection clean
+      const content = rawBuf.toString('utf-8').replace(/^\uFEFF/, '')
       return {
         ok: true,
         filePath,
@@ -53,7 +96,22 @@ export class FileService {
   saveFile(filePath: string, content: string): FileSaveResult {
     try {
       this.lastSelfWriteAt = Date.now()
-      writeFileSync(filePath, content, 'utf-8')
+      // Atomic write: write to temp file in same directory, then rename over target
+      const tmpPath = join(
+        dirname(filePath),
+        `.${basename(filePath)}.${process.pid}.${Date.now()}.tmp`
+      )
+      try {
+        writeFileSync(tmpPath, content, 'utf-8')
+        renameSync(tmpPath, filePath)
+      } catch {
+        try {
+          if (existsSync(tmpPath)) unlinkSync(tmpPath)
+        } catch {
+          // Ignore cleanup error
+        }
+        writeFileSync(filePath, content, 'utf-8')
+      }
       return {
         ok: true,
         filePath,
@@ -139,9 +197,20 @@ export class FileService {
     if (!filePath || !existsSync(filePath)) return
 
     this.watchedPath = filePath
+    const targetDir = dirname(filePath)
+    const targetBase = basename(filePath)
+    const isCaseInsensitive = process.platform === 'win32' || process.platform === 'darwin'
+
     try {
-      this.watcher = watch(filePath, { persistent: false }, (eventType) => {
-        if (eventType !== 'change') return
+      // Watch the parent directory instead of the single file inode so atomic rename-saves
+      // from editors like VS Code, Typora, or Vim continue to fire reliably.
+      this.watcher = watch(targetDir, { persistent: false }, (_eventType, changedName) => {
+        if (changedName) {
+          const matches = isCaseInsensitive
+            ? changedName.toLowerCase() === targetBase.toLowerCase()
+            : changedName === targetBase
+          if (!matches) return
+        }
         if (Date.now() - this.lastSelfWriteAt < 1200) return
 
         if (this.watchDebounce) {
@@ -150,7 +219,7 @@ export class FileService {
         this.watchDebounce = setTimeout(() => {
           if (!this.watchedPath || !existsSync(this.watchedPath)) return
           try {
-            const content = readFileSync(this.watchedPath, 'utf-8')
+            const content = readFileSync(this.watchedPath, 'utf-8').replace(/^\uFEFF/, '')
             onExternalChange(this.watchedPath, content)
           } catch {
             // File might be temporarily locked by external editor

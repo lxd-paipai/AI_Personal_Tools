@@ -64,6 +64,16 @@ const api: PaiJieAPI = {
     const listener = (_event: Electron.IpcRendererEvent, filePath: string) => callback(filePath)
     ipcRenderer.on('os:open-file', listener)
     return () => ipcRenderer.removeListener('os:open-file', listener)
+  },
+
+  onRequestFlushBeforeQuit: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('app:request-flush', listener)
+    return () => ipcRenderer.removeListener('app:request-flush', listener)
+  },
+
+  notifyFlushComplete: () => {
+    ipcRenderer.send('app:flush-complete')
   }
 }
 

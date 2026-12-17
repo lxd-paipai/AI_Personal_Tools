@@ -1,5 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertCircle, RefreshCw, Upload } from 'lucide-react'
+import {
+  AlertCircle,
+  Columns2,
+  Download,
+  Droplets,
+  FilePlus2,
+  FileText,
+  Focus,
+  FolderOpen,
+  HelpCircle,
+  Moon,
+  Network,
+  Pin,
+  RefreshCw,
+  Save,
+  SaveAll,
+  Sun,
+  Upload
+} from 'lucide-react'
 import type {
   MarkdownSubMode,
   MindMapDirection,
@@ -13,7 +31,9 @@ import { MarkdownEditor, type MarkdownEditorHandle } from './components/Markdown
 import { MindMapView, type MindMapViewHandle } from './components/MindMapView'
 import { StatusBar } from './components/StatusBar'
 import { HelpModal } from './components/HelpModal'
-import { markdownToMindData } from './lib/markdownMindmap'
+import { CommandPalette, type CommandItem } from './components/CommandPalette'
+import { ConfirmDialog } from './components/ConfirmDialog'
+import { estimateMarkdownNodeCount } from './lib/markdownMindmap'
 import { DEFAULT_WELCOME_NOTE } from './lib/defaultNote'
 
 function fileNameFromPath(filePath: string | null): string {
@@ -24,6 +44,12 @@ function fileNameFromPath(filePath: string | null): string {
 
 function rootFallbackTitle(fileName: string): string {
   return fileName.replace(/\.(md|markdown|mdown|txt)$/i, '') || '派捷笔记'
+}
+
+interface PendingConfirmState {
+  title: string
+  message: string
+  proceed: () => void | Promise<void>
 }
 
 export default function App() {
@@ -37,6 +63,8 @@ export default function App() {
   const [mindMapDirection, setMindMapDirection] = useState<MindMapDirection>(1)
   const [theme, setTheme] = useState<ThemeMode>('light')
   const [autoSave, setAutoSave] = useState<boolean>(true)
+  const [focusMode, setFocusMode] = useState<boolean>(false)
+  const [splitRatio, setSplitRatio] = useState<number>(44)
   const [windowState, setWindowState] = useState<WindowStateSnapshot>({
     alwaysOnTop: true,
     opacity: 1,
@@ -52,6 +80,8 @@ export default function App() {
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [isDraggingFile, setIsDraggingFile] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+  const [commandOpen, setCommandOpen] = useState(false)
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmState | null>(null)
   const [externalUpdate, setExternalUpdate] = useState<{
     filePath: string
     content: string
@@ -59,11 +89,15 @@ export default function App() {
 
   const editorRef = useRef<MarkdownEditorHandle>(null)
   const mindMapRef = useRef<MindMapViewHandle>(null)
+  const splitContainerRef = useRef<HTMLDivElement>(null)
   const toastTimerRef = useRef<number | null>(null)
   const saveMsgTimerRef = useRef<number | null>(null)
+  const prevFocusedRef = useRef<boolean>(true)
 
   const isDirty = content !== savedContent
   const fileName = fileNameFromPath(filePath)
+  const isMac = windowState.platform === 'darwin'
+  const modKey = isMac ? '⌘' : 'Ctrl+'
 
   const showToast = useCallback((msg: string) => {
     setToast(msg)
@@ -95,12 +129,14 @@ export default function App() {
       .then((payload) => {
         if (!mounted) return
         const { settings, windowState: ws, initialFile } = payload
+        prevFocusedRef.current = ws.isFocused
         setWindowState(ws)
         setTheme(settings.theme)
         setViewMode(settings.viewMode)
         setMarkdownSubMode(settings.markdownSubMode)
         setMindMapDirection(settings.mindMapDirection)
         setAutoSave(settings.autoSave)
+        setFocusMode(Boolean(settings.focusMode))
         setRecentFiles(settings.recentFiles)
 
         if (initialFile) {
@@ -136,6 +172,8 @@ export default function App() {
   isDirtyRef.current = isDirty
   const autoSaveRef = useRef(autoSave)
   autoSaveRef.current = autoSave
+  const externalUpdateRef = useRef(externalUpdate)
+  externalUpdateRef.current = externalUpdate
 
   const updateContent = useCallback((next: string) => {
     contentRef.current = next
@@ -151,145 +189,190 @@ export default function App() {
       await window.paijieAPI.saveDraft(currentText)
       return
     }
+    // Never overwrite external changes silently when a conflict banner is active
+    if (externalUpdateRef.current) return
     if (autoSaveRef.current && isDirtyRef.current) {
       const res = await window.paijieAPI.saveFile(currentPath, currentText)
       if (res.ok) {
+        savedContentRef.current = currentText
+        isDirtyRef.current = false
         setSavedContent(currentText)
       }
     }
   }, [])
 
-  // Subscribe to window state updates (and flush pending edits on blur for zero-loss saving)
+  // Subscribe to window state updates (side effect kept outside setState updater)
   useEffect(() => {
     return window.paijieAPI.onWindowStateChange((next) => {
-      setWindowState((prev) => {
-        if (prev.isFocused && !next.isFocused) {
-          void flushPendingSave()
-        }
-        return next
-      })
+      const wasFocused = prevFocusedRef.current
+      prevFocusedRef.current = next.isFocused
+      setWindowState(next)
+      if (wasFocused && !next.isFocused) {
+        void flushPendingSave()
+      }
     })
   }, [flushPendingSave])
 
-  // Flush pending edits before page/window unload
+  // Reliably flush pending edits when main process initiates quit/close
   useEffect(() => {
-    const onBeforeUnload = () => {
-      void flushPendingSave()
-    }
-    window.addEventListener('beforeunload', onBeforeUnload)
-    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+    return window.paijieAPI.onRequestFlushBeforeQuit(async () => {
+      try {
+        await flushPendingSave()
+      } finally {
+        window.paijieAPI.notifyFlushComplete()
+      }
+    })
   }, [flushPendingSave])
 
-  // Subscribe to external file changes
+  // Subscribe to external file changes ONCE using refs (no re-binding per keystroke)
   useEffect(() => {
     return window.paijieAPI.onExternalFileChange((evt) => {
-      if (evt.filePath === filePath && evt.content !== content) {
+      if (evt.filePath === filePathRef.current && evt.content !== contentRef.current) {
         setExternalUpdate(evt)
       }
     })
-  }, [filePath, content])
+  }, [])
+
+  /**
+   * Guard destructive document switch:
+   * - If auto-save is enabled, silently flush to disk first (zero interruption).
+   * - If auto-save is disabled and file has unsaved changes, show our styled ConfirmDialog.
+   */
+  const runWithUnsavedGuard = useCallback(
+    async (title: string, message: string, proceed: () => void | Promise<void>) => {
+      mindMapRef.current?.commitPendingEdit()
+      if (filePathRef.current && isDirtyRef.current) {
+        if (autoSaveRef.current && !externalUpdateRef.current) {
+          await flushPendingSave()
+          await proceed()
+          return
+        }
+        setPendingConfirm({ title, message, proceed })
+        return
+      }
+      await proceed()
+    },
+    [flushPendingSave]
+  )
 
   const openFileByPath = useCallback(
     async (targetPath: string) => {
-      if (isDirty && filePath) {
-        const confirmed = window.confirm('当前文件有未保存的修改，是否放弃修改并打开新文件？')
-        if (!confirmed) return
-      }
-      const res = await window.paijieAPI.readFile(targetPath)
-      if (!res.ok || res.content === undefined || !res.filePath) {
-        showToast(res.error || '打开文件失败')
-        return
-      }
-      setFilePath(res.filePath)
-      setContent(res.content)
-      setSavedContent(res.content)
-      setExternalUpdate(null)
-      setRecentFiles((prev) => [res.filePath!, ...prev.filter((p) => p !== res.filePath)].slice(0, 10))
-      flashSaved('已打开文件')
+      await runWithUnsavedGuard(
+        '当前笔记有未保存修改',
+        '打开新文件前，是否先保存当前文件的修改？',
+        async () => {
+          const res = await window.paijieAPI.readFile(targetPath)
+          if (!res.ok || res.content === undefined || !res.filePath) {
+            showToast(res.error || '打开文件失败')
+            return
+          }
+          setFilePath(res.filePath)
+          setContent(res.content)
+          setSavedContent(res.content)
+          setExternalUpdate(null)
+          setRecentFiles((prev) =>
+            [res.filePath!, ...prev.filter((p) => p !== res.filePath)].slice(0, 10)
+          )
+          flashSaved('已打开文件')
+        }
+      )
     },
-    [filePath, isDirty, showToast, flashSaved]
+    [runWithUnsavedGuard, showToast, flashSaved]
   )
 
   // Open file invoked from OS file association / second-instance
   useEffect(() => {
     return window.paijieAPI.onOpenFileFromOS((targetPath) => {
-      openFileByPath(targetPath)
+      void openFileByPath(targetPath)
     })
   }, [openFileByPath])
 
   const handleNewFile = useCallback(() => {
-    if (isDirty && filePath) {
-      const confirmed = window.confirm('当前文件有未保存的修改，确定新建空白笔记吗？')
-      if (!confirmed) return
-    }
-    const starter = '# 未命名笔记\n\n- 记录你的第一条想法\n'
-    setFilePath(null)
-    setContent(starter)
-    setSavedContent('')
-    setExternalUpdate(null)
-    window.paijieAPI.updateSettings({ lastFilePath: null })
-    window.paijieAPI.saveDraft(starter)
-  }, [filePath, isDirty])
+    void runWithUnsavedGuard(
+      '当前笔记有未保存修改',
+      '新建空白笔记前，是否先保存当前文件的修改？',
+      () => {
+        const starter = '# 未命名笔记\n\n- 记录你的第一条想法\n'
+        setFilePath(null)
+        setContent(starter)
+        setSavedContent(starter)
+        setExternalUpdate(null)
+        window.paijieAPI.updateSettings({ lastFilePath: null })
+        window.paijieAPI.saveDraft(starter)
+        flashSaved('已新建笔记')
+      }
+    )
+  }, [runWithUnsavedGuard, flashSaved])
 
   const handleLoadWelcomeNote = useCallback(() => {
-    if (isDirty && filePath) {
-      const confirmed = window.confirm('当前文件有未保存的修改，确定载入快速上手示例笔记吗？')
-      if (!confirmed) return
-    }
-    setFilePath(null)
-    setContent(DEFAULT_WELCOME_NOTE)
-    setSavedContent(DEFAULT_WELCOME_NOTE)
-    setExternalUpdate(null)
     setHelpOpen(false)
-    window.paijieAPI.updateSettings({ lastFilePath: null })
-    window.paijieAPI.saveDraft(DEFAULT_WELCOME_NOTE)
-    flashSaved('已载入快速上手示例')
-  }, [filePath, isDirty, flashSaved])
+    void runWithUnsavedGuard(
+      '当前笔记有未保存修改',
+      '载入快速上手示例前，是否先保存当前文件的修改？',
+      () => {
+        setFilePath(null)
+        setContent(DEFAULT_WELCOME_NOTE)
+        setSavedContent(DEFAULT_WELCOME_NOTE)
+        setExternalUpdate(null)
+        window.paijieAPI.updateSettings({ lastFilePath: null })
+        window.paijieAPI.saveDraft(DEFAULT_WELCOME_NOTE)
+        flashSaved('已载入快速上手示例')
+      }
+    )
+  }, [runWithUnsavedGuard, flashSaved])
 
-  const handleOpenFileDialog = useCallback(async () => {
-    if (isDirty && filePath) {
-      const confirmed = window.confirm('当前文件有未保存的修改，是否放弃修改并打开其他文件？')
-      if (!confirmed) return
-    }
-    const res = await window.paijieAPI.openFileDialog()
-    if (res.canceled) return
-    if (!res.ok || res.content === undefined || !res.filePath) {
-      showToast(res.error || '打开文件失败')
-      return
-    }
-    setFilePath(res.filePath)
-    setContent(res.content)
-    setSavedContent(res.content)
-    setExternalUpdate(null)
-    setRecentFiles((prev) => [res.filePath!, ...prev.filter((p) => p !== res.filePath)].slice(0, 10))
-    flashSaved('已加载')
-  }, [filePath, isDirty, showToast, flashSaved])
+  const handleOpenFileDialog = useCallback(() => {
+    void runWithUnsavedGuard(
+      '当前笔记有未保存修改',
+      '打开其他文件前，是否先保存当前文件的修改？',
+      async () => {
+        const res = await window.paijieAPI.openFileDialog()
+        if (res.canceled) return
+        if (!res.ok || res.content === undefined || !res.filePath) {
+          showToast(res.error || '打开文件失败')
+          return
+        }
+        setFilePath(res.filePath)
+        setContent(res.content)
+        setSavedContent(res.content)
+        setExternalUpdate(null)
+        setRecentFiles((prev) =>
+          [res.filePath!, ...prev.filter((p) => p !== res.filePath)].slice(0, 10)
+        )
+        flashSaved('已加载')
+      }
+    )
+  }, [runWithUnsavedGuard, showToast, flashSaved])
 
   const handleSaveAs = useCallback(async () => {
-    const firstHeading = content.match(/^#\s+(.+)$/m)?.[1]?.trim()
-    const suggested = filePath ? fileName : firstHeading || '派捷笔记'
-    const res = await window.paijieAPI.saveFileAs(content, suggested)
+    mindMapRef.current?.commitPendingEdit()
+    const latestContent = contentRef.current
+    const firstHeading = latestContent.match(/^#\s+(.+)$/m)?.[1]?.trim()
+    const suggested = filePathRef.current ? fileName : firstHeading || '派捷笔记'
+    const res = await window.paijieAPI.saveFileAs(latestContent, suggested)
     if (res.canceled) return
     if (!res.ok || !res.filePath) {
       showToast(res.error || '另存为失败')
       return
     }
     setFilePath(res.filePath)
-    setSavedContent(content)
+    setSavedContent(latestContent)
     setExternalUpdate(null)
-    setRecentFiles((prev) => [res.filePath!, ...prev.filter((p) => p !== res.filePath)].slice(0, 10))
+    setRecentFiles((prev) =>
+      [res.filePath!, ...prev.filter((p) => p !== res.filePath)].slice(0, 10)
+    )
     window.paijieAPI.saveDraft(null)
     flashSaved('已另存为')
-  }, [content, fileName, filePath, showToast, flashSaved])
+  }, [fileName, showToast, flashSaved])
 
   const handleSave = useCallback(async () => {
     mindMapRef.current?.commitPendingEdit()
     const latestContent = contentRef.current
-    if (!filePath) {
+    if (!filePathRef.current) {
       await handleSaveAs()
       return
     }
-    const res = await window.paijieAPI.saveFile(filePath, latestContent)
+    const res = await window.paijieAPI.saveFile(filePathRef.current, latestContent)
     if (!res.ok) {
       showToast(res.error || '保存失败')
       return
@@ -297,7 +380,7 @@ export default function App() {
     setSavedContent(latestContent)
     setExternalUpdate(null)
     flashSaved('已保存')
-  }, [filePath, handleSaveAs, showToast, flashSaved])
+  }, [handleSaveAs, showToast, flashSaved])
 
   // Auto-save bound local file (500ms) or persist untitled scratchpad draft (300ms)
   useEffect(() => {
@@ -309,7 +392,8 @@ export default function App() {
       return () => window.clearTimeout(timer)
     }
 
-    if (autoSave && isDirty) {
+    // Pause auto-save while external-change conflict banner is unresolved
+    if (autoSave && isDirty && !externalUpdate) {
       const timer = window.setTimeout(async () => {
         const res = await window.paijieAPI.saveFile(filePath, content)
         if (res.ok) {
@@ -320,7 +404,7 @@ export default function App() {
       return () => window.clearTimeout(timer)
     }
     return undefined
-  }, [ready, filePath, content, autoSave, isDirty, flashSaved])
+  }, [ready, filePath, content, autoSave, isDirty, externalUpdate, flashSaved])
 
   const handleViewModeChange = useCallback((mode: ViewMode) => {
     mindMapRef.current?.commitPendingEdit()
@@ -337,19 +421,44 @@ export default function App() {
     })
   }, [])
 
+  const handleToggleFocusMode = useCallback(() => {
+    setFocusMode((prev) => {
+      const next = !prev
+      window.paijieAPI.updateSettings({ focusMode: next })
+      return next
+    })
+  }, [])
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark'
+      window.paijieAPI.updateSettings({ theme: next })
+      return next
+    })
+  }, [])
+
   // Subscribe to menu / tray commands
   useEffect(() => {
     return window.paijieAPI.onMenuCommand((cmd) => {
       if (cmd === 'new-file') handleNewFile()
       else if (cmd === 'open-file') handleOpenFileDialog()
-      else if (cmd === 'save-file') handleSave()
-      else if (cmd === 'save-file-as') handleSaveAs()
+      else if (cmd === 'save-file') void handleSave()
+      else if (cmd === 'save-file-as') void handleSaveAs()
       else if (cmd === 'toggle-mode') handleToggleModeCycle()
+      else if (cmd === 'toggle-focus-mode') handleToggleFocusMode()
+      else if (cmd === 'command-palette') setCommandOpen((v) => !v)
       else if (cmd === 'open-help') setHelpOpen(true)
     })
-  }, [handleNewFile, handleOpenFileDialog, handleSave, handleSaveAs, handleToggleModeCycle])
+  }, [
+    handleNewFile,
+    handleOpenFileDialog,
+    handleSave,
+    handleSaveAs,
+    handleToggleModeCycle,
+    handleToggleFocusMode
+  ])
 
-  // Renderer keyboard shortcuts (works uniformly on Windows Ctrl and macOS Cmd)
+  // Unified renderer keyboard shortcuts (single source of truth on Win & macOS)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F1') {
@@ -361,15 +470,21 @@ export default function App() {
       if (!mod) return
       const key = e.key.toLowerCase()
 
-      if (key === '/') {
+      if (key === 'k') {
+        e.preventDefault()
+        setCommandOpen((v) => !v)
+      } else if (key === 'f' && e.shiftKey) {
+        e.preventDefault()
+        handleToggleFocusMode()
+      } else if (key === '/') {
         e.preventDefault()
         setHelpOpen((v) => !v)
       } else if (key === 's' && e.shiftKey) {
         e.preventDefault()
-        handleSaveAs()
+        void handleSaveAs()
       } else if (key === 's') {
         e.preventDefault()
-        handleSave()
+        void handleSave()
       } else if (key === 'o') {
         e.preventDefault()
         handleOpenFileDialog()
@@ -381,7 +496,7 @@ export default function App() {
         handleToggleModeCycle()
       } else if (key === 't' && e.shiftKey) {
         e.preventDefault()
-        window.paijieAPI.setAlwaysOnTop(!windowState.alwaysOnTop)
+        void window.paijieAPI.setAlwaysOnTop(!windowState.alwaysOnTop)
       } else if (key === '1') {
         e.preventDefault()
         handleViewModeChange('markdown')
@@ -400,6 +515,7 @@ export default function App() {
     handleOpenFileDialog,
     handleSave,
     handleSaveAs,
+    handleToggleFocusMode,
     handleToggleModeCycle,
     handleViewModeChange,
     windowState.alwaysOnTop
@@ -409,7 +525,7 @@ export default function App() {
     async (format: 'png' | 'svg') => {
       const data = await mindMapRef.current?.exportImage(format)
       if (!data) {
-        showToast('导图导出失败，请稍后重试')
+        showToast('请先切换到思维导图或双栏模式后再导出')
         return
       }
       const res = await window.paijieAPI.exportBinaryFile(data, rootFallbackTitle(fileName), format)
@@ -422,6 +538,24 @@ export default function App() {
     },
     [fileName, showToast]
   )
+
+  // Resizable split divider drag handler
+  const handleStartSplitResize = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    const container = splitContainerRef.current
+    if (!container) return
+    const rect = container.getBoundingClientRect()
+    const onMove = (ev: MouseEvent) => {
+      const pct = ((ev.clientX - rect.left) / rect.width) * 100
+      setSplitRatio(Math.max(25, Math.min(75, Math.round(pct * 10) / 10)))
+    }
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }, [])
 
   // Drag & drop local .md/.txt file to open
   const handleDragOver = (e: React.DragEvent) => {
@@ -443,18 +577,19 @@ export default function App() {
     if (!file) return
     const droppedPath = window.paijieAPI.getPathForDroppedFile(file)
     if (droppedPath) {
-      openFileByPath(droppedPath)
+      void openFileByPath(droppedPath)
     } else {
       showToast('无法获取拖入文件的本地路径')
     }
   }
 
+  // Fast O(N) live stats (no full MindElixir tree construction per keystroke)
   const stats = useMemo(() => {
     const charCount = content.replace(/\s/g, '').length
     const lineCount = content ? content.split('\n').length : 0
-    const parsed = markdownToMindData(content, rootFallbackTitle(fileName))
-    return { charCount, lineCount, nodeCount: parsed.nodeCount }
-  }, [content, fileName])
+    const nodeCount = estimateMarkdownNodeCount(content)
+    return { charCount, lineCount, nodeCount }
+  }, [content])
 
   const effectiveBgAlpha = useMemo(() => {
     if (windowState.opacityMode === 'window') return 1
@@ -467,6 +602,189 @@ export default function App() {
     windowState.autoDimOnBlur,
     windowState.isFocused,
     windowState.opacity
+  ])
+
+  // Command Palette items (Raycast / Obsidian style)
+  const commandItems = useMemo<CommandItem[]>(() => {
+    const base: CommandItem[] = [
+      {
+        id: 'view-md',
+        group: '视图与布局',
+        title: '切换到 Markdown 模式',
+        shortcut: `${modKey}1`,
+        icon: <FileText className="w-3.5 h-3.5" />,
+        keywords: 'markdown edit 文本',
+        action: () => handleViewModeChange('markdown')
+      },
+      {
+        id: 'view-mindmap',
+        group: '视图与布局',
+        title: '切换到思维导图模式',
+        shortcut: `${modKey}2`,
+        icon: <Network className="w-3.5 h-3.5" />,
+        keywords: 'mindmap 脑图 导图',
+        action: () => handleViewModeChange('mindmap')
+      },
+      {
+        id: 'view-split',
+        group: '视图与布局',
+        title: '切换到双栏联动模式',
+        shortcut: `${modKey}3`,
+        icon: <Columns2 className="w-3.5 h-3.5" />,
+        keywords: 'split 分屏 联动',
+        action: () => handleViewModeChange('split')
+      },
+      {
+        id: 'toggle-focus',
+        group: '视图与布局',
+        title: focusMode ? '退出专注模式（显示工具条）' : '开启专注模式（极简界面）',
+        shortcut: `${modKey}${isMac ? '⇧F' : 'Shift+F'}`,
+        icon: <Focus className="w-3.5 h-3.5" />,
+        keywords: 'zen focus 极简 隐藏',
+        action: handleToggleFocusMode
+      },
+      {
+        id: 'toggle-pin',
+        group: '窗口与透明',
+        title: windowState.alwaysOnTop ? '取消窗口置顶' : '固定窗口到桌面最上层',
+        shortcut: `${modKey}${isMac ? '⇧T' : 'Shift+T'}`,
+        icon: <Pin className="w-3.5 h-3.5" />,
+        keywords: 'pin top 置顶 悬浮',
+        action: () => void window.paijieAPI.setAlwaysOnTop(!windowState.alwaysOnTop)
+      },
+      {
+        id: 'opacity-bg-35',
+        group: '窗口与透明',
+        title: '背景透明度：35%（高透视）',
+        icon: <Droplets className="w-3.5 h-3.5" />,
+        keywords: 'opacity alpha 透明',
+        action: async () => {
+          await window.paijieAPI.setOpacityMode('background')
+          await window.paijieAPI.setOpacity(0.35)
+        }
+      },
+      {
+        id: 'opacity-bg-75',
+        group: '窗口与透明',
+        title: '背景透明度：75%（柔和半透）',
+        icon: <Droplets className="w-3.5 h-3.5" />,
+        keywords: 'opacity alpha 透明',
+        action: async () => {
+          await window.paijieAPI.setOpacityMode('background')
+          await window.paijieAPI.setOpacity(0.75)
+        }
+      },
+      {
+        id: 'opacity-100',
+        group: '窗口与透明',
+        title: '恢复 100% 不透明',
+        icon: <Droplets className="w-3.5 h-3.5" />,
+        keywords: 'opacity solid 不透明',
+        action: () => void window.paijieAPI.setOpacity(1)
+      },
+      {
+        id: 'toggle-theme',
+        group: '窗口与透明',
+        title: theme === 'dark' ? '切换为浅色主题' : '切换为深色主题',
+        icon: theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />,
+        keywords: 'theme dark light 深色 浅色',
+        action: handleToggleTheme
+      },
+      {
+        id: 'file-new',
+        group: '文件操作',
+        title: '新建空白笔记',
+        shortcut: `${modKey}N`,
+        icon: <FilePlus2 className="w-3.5 h-3.5" />,
+        keywords: 'new create 新建',
+        action: handleNewFile
+      },
+      {
+        id: 'file-open',
+        group: '文件操作',
+        title: '打开本地 Markdown 文件...',
+        shortcut: `${modKey}O`,
+        icon: <FolderOpen className="w-3.5 h-3.5" />,
+        keywords: 'open file 打开',
+        action: handleOpenFileDialog
+      },
+      {
+        id: 'file-save',
+        group: '文件操作',
+        title: '立即保存当前笔记',
+        shortcut: `${modKey}S`,
+        icon: <Save className="w-3.5 h-3.5" />,
+        keywords: 'save 保存',
+        action: () => void handleSave()
+      },
+      {
+        id: 'file-save-as',
+        group: '文件操作',
+        title: '另存为新文件...',
+        shortcut: `${modKey}${isMac ? '⇧S' : 'Shift+S'}`,
+        icon: <SaveAll className="w-3.5 h-3.5" />,
+        keywords: 'save as 另存为',
+        action: () => void handleSaveAs()
+      },
+      ...(viewMode !== 'markdown'
+        ? [
+            {
+              id: 'export-png',
+              group: '文件操作',
+              title: '导出思维导图为 PNG 图片',
+              icon: <Download className="w-3.5 h-3.5" />,
+              keywords: 'export png 图片',
+              action: () => void handleExportMindMap('png')
+            },
+            {
+              id: 'export-svg',
+              group: '文件操作',
+              title: '导出思维导图为 SVG 矢量图',
+              icon: <Download className="w-3.5 h-3.5" />,
+              keywords: 'export svg 矢量',
+              action: () => void handleExportMindMap('svg')
+            }
+          ]
+        : []),
+      {
+        id: 'open-help',
+        group: '帮助',
+        title: '查看快速上手与快捷键指南',
+        shortcut: 'F1',
+        icon: <HelpCircle className="w-3.5 h-3.5" />,
+        keywords: 'help guide shortcut 帮助',
+        action: () => setHelpOpen(true)
+      }
+    ]
+
+    const recentItems: CommandItem[] = recentFiles.slice(0, 6).map((p) => ({
+      id: `recent-${p}`,
+      group: '最近打开的文件',
+      title: fileNameFromPath(p),
+      subtitle: p,
+      icon: <FileText className="w-3.5 h-3.5" />,
+      keywords: `recent ${p}`,
+      action: () => void openFileByPath(p)
+    }))
+
+    return [...base, ...recentItems]
+  }, [
+    focusMode,
+    handleExportMindMap,
+    handleNewFile,
+    handleOpenFileDialog,
+    handleSave,
+    handleSaveAs,
+    handleToggleFocusMode,
+    handleToggleTheme,
+    handleViewModeChange,
+    isMac,
+    modKey,
+    openFileByPath,
+    recentFiles,
+    theme,
+    viewMode,
+    windowState.alwaysOnTop
   ])
 
   return (
@@ -489,69 +807,70 @@ export default function App() {
         opacity={windowState.opacity}
         opacityMode={windowState.opacityMode}
         autoDimOnBlur={windowState.autoDimOnBlur}
+        focusMode={focusMode}
         theme={theme}
         isMaximized={windowState.isMaximized}
         platform={windowState.platform}
         onViewModeChange={handleViewModeChange}
-        onToggleAlwaysOnTop={() => window.paijieAPI.setAlwaysOnTop(!windowState.alwaysOnTop)}
-        onOpacityChange={(val) => window.paijieAPI.setOpacity(val)}
-        onOpacityModeChange={(mode) => window.paijieAPI.setOpacityMode(mode)}
-        onAutoDimChange={(enabled) => window.paijieAPI.setAutoDimOnBlur(enabled)}
-        onToggleTheme={() => {
-          const next: ThemeMode = theme === 'dark' ? 'light' : 'dark'
-          setTheme(next)
-          window.paijieAPI.updateSettings({ theme: next })
-        }}
+        onToggleAlwaysOnTop={() => void window.paijieAPI.setAlwaysOnTop(!windowState.alwaysOnTop)}
+        onOpacityChange={(val) => void window.paijieAPI.setOpacity(val)}
+        onOpacityModeChange={(mode) => void window.paijieAPI.setOpacityMode(mode)}
+        onAutoDimChange={(enabled) => void window.paijieAPI.setAutoDimOnBlur(enabled)}
+        onToggleFocusMode={handleToggleFocusMode}
+        onOpenCommandPalette={() => setCommandOpen(true)}
+        onToggleTheme={handleToggleTheme}
         onOpenHelp={() => setHelpOpen(true)}
-        onMinimize={() => window.paijieAPI.minimizeWindow()}
-        onToggleMaximize={() => window.paijieAPI.toggleMaximizeWindow()}
+        onMinimize={() => void window.paijieAPI.minimizeWindow()}
+        onToggleMaximize={() => void window.paijieAPI.toggleMaximizeWindow()}
         onClose={async () => {
           await flushPendingSave()
           await window.paijieAPI.closeWindow()
         }}
       />
 
-      <ActionBar
-        viewMode={viewMode}
-        markdownSubMode={markdownSubMode}
-        mindMapDirection={mindMapDirection}
-        autoSave={autoSave}
-        recentFiles={recentFiles}
-        isDirty={isDirty}
-        onNewFile={handleNewFile}
-        onOpenFile={handleOpenFileDialog}
-        onOpenRecent={openFileByPath}
-        onRemoveRecent={async (p) => {
-          const next = await window.paijieAPI.removeRecentFile(p)
-          setRecentFiles(next)
-        }}
-        onSave={handleSave}
-        onSaveAs={handleSaveAs}
-        onToggleAutoSave={() => {
-          const next = !autoSave
-          setAutoSave(next)
-          window.paijieAPI.updateSettings({ autoSave: next })
-        }}
-        onMarkdownSubModeChange={(sub: MarkdownSubMode) => {
-          setMarkdownSubMode(sub)
-          window.paijieAPI.updateSettings({ markdownSubMode: sub })
-        }}
-        onFormatMarkdown={(action) => editorRef.current?.applyFormat(action)}
-        onMindMapDirectionChange={(dir) => {
-          setMindMapDirection(dir)
-          window.paijieAPI.updateSettings({ mindMapDirection: dir })
-        }}
-        onExportMindMap={handleExportMindMap}
-      />
+      {!focusMode && (
+        <ActionBar
+          viewMode={viewMode}
+          markdownSubMode={markdownSubMode}
+          mindMapDirection={mindMapDirection}
+          autoSave={autoSave}
+          recentFiles={recentFiles}
+          isDirty={isDirty}
+          onNewFile={handleNewFile}
+          onOpenFile={handleOpenFileDialog}
+          onOpenRecent={(p) => void openFileByPath(p)}
+          onRemoveRecent={async (p) => {
+            const next = await window.paijieAPI.removeRecentFile(p)
+            setRecentFiles(next)
+          }}
+          onSave={() => void handleSave()}
+          onSaveAs={() => void handleSaveAs()}
+          onToggleAutoSave={() => {
+            const next = !autoSave
+            setAutoSave(next)
+            window.paijieAPI.updateSettings({ autoSave: next })
+          }}
+          onMarkdownSubModeChange={(sub: MarkdownSubMode) => {
+            setMarkdownSubMode(sub)
+            window.paijieAPI.updateSettings({ markdownSubMode: sub })
+          }}
+          onFormatMarkdown={(action) => editorRef.current?.applyFormat(action)}
+          onMindMapDirectionChange={(dir) => {
+            setMindMapDirection(dir)
+            window.paijieAPI.updateSettings({ mindMapDirection: dir })
+          }}
+          onExportMindMap={(fmt) => void handleExportMindMap(fmt)}
+        />
+      )}
 
       {/* External File Change Banner */}
       {externalUpdate && (
-        <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-amber-50 border-b border-amber-200 text-xs text-amber-800 dark:bg-amber-950/60 dark:border-amber-800 dark:text-amber-200">
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-amber-50 border-b border-amber-200 text-xs text-amber-800 dark:bg-amber-950/80 dark:border-amber-800 dark:text-amber-200">
           <div className="flex items-center gap-1.5">
             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-            <span>检测到该本地文件已在外部被修改，是否重新加载最新内容？</span>
+            <span>检测到该本地文件已在外部被修改（已暂停自动保存以防覆盖）</span>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -570,7 +889,7 @@ export default function App() {
               onClick={() => setExternalUpdate(null)}
               className="px-2 py-0.5 rounded hover:bg-amber-200/60 dark:hover:bg-amber-900"
             >
-              忽略
+              保留当前版本
             </button>
           </div>
         </div>
@@ -586,7 +905,7 @@ export default function App() {
             subMode={markdownSubMode}
             theme={theme}
             surfaceAlpha={effectiveBgAlpha}
-            onOpenExternal={(url) => window.paijieAPI.openExternal(url)}
+            onOpenExternal={(url) => void window.paijieAPI.openExternal(url)}
           />
         )}
 
@@ -603,8 +922,8 @@ export default function App() {
         )}
 
         {viewMode === 'split' && (
-          <div className="flex h-full w-full min-h-0">
-            <div className="w-[44%] min-w-[260px] h-full border-r border-slate-200/80 dark:border-slate-700/80">
+          <div ref={splitContainerRef} className="flex h-full w-full min-h-0">
+            <div style={{ width: `${splitRatio}%` }} className="min-w-[220px] h-full shrink-0">
               <MarkdownEditor
                 ref={editorRef}
                 value={content}
@@ -612,10 +931,18 @@ export default function App() {
                 subMode="edit"
                 theme={theme}
                 surfaceAlpha={effectiveBgAlpha}
-                onOpenExternal={(url) => window.paijieAPI.openExternal(url)}
+                onOpenExternal={(url) => void window.paijieAPI.openExternal(url)}
               />
             </div>
-            <div className="flex-1 min-w-0 h-full">
+            {/* Draggable split resizer handle */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              title="拖动调整左右双栏宽度"
+              onMouseDown={handleStartSplitResize}
+              className="w-1 shrink-0 cursor-col-resize bg-slate-200/90 hover:bg-blue-500/70 active:bg-blue-600 dark:bg-slate-700/90 dark:hover:bg-sky-400/70 transition-colors"
+            />
+            <div className="flex-1 min-w-[240px] h-full">
               <MindMapView
                 ref={mindMapRef}
                 markdown={content}
@@ -630,18 +957,20 @@ export default function App() {
         )}
       </main>
 
-      <StatusBar
-        filePath={filePath}
-        isDirty={isDirty}
-        saveMessage={saveMessage}
-        charCount={stats.charCount}
-        lineCount={stats.lineCount}
-        nodeCount={stats.nodeCount}
-        platform={windowState.platform}
-        onRevealFile={() => {
-          if (filePath) window.paijieAPI.showItemInFolder(filePath)
-        }}
-      />
+      {!focusMode && (
+        <StatusBar
+          filePath={filePath}
+          isDirty={isDirty}
+          saveMessage={saveMessage}
+          charCount={stats.charCount}
+          lineCount={stats.lineCount}
+          nodeCount={stats.nodeCount}
+          platform={windowState.platform}
+          onRevealFile={() => {
+            if (filePath) void window.paijieAPI.showItemInFolder(filePath)
+          }}
+        />
+      )}
 
       {/* Drag & drop overlay */}
       {isDraggingFile && (
@@ -660,12 +989,36 @@ export default function App() {
         </div>
       )}
 
+      <CommandPalette
+        open={commandOpen}
+        items={commandItems}
+        onClose={() => setCommandOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title || ''}
+        message={pendingConfirm?.message || ''}
+        onSaveAndContinue={async () => {
+          const action = pendingConfirm?.proceed
+          setPendingConfirm(null)
+          await handleSave()
+          if (action) await action()
+        }}
+        onDiscardAndContinue={async () => {
+          const action = pendingConfirm?.proceed
+          setPendingConfirm(null)
+          if (action) await action()
+        }}
+        onCancel={() => setPendingConfirm(null)}
+      />
+
       <HelpModal
         open={helpOpen}
         platform={windowState.platform}
         onClose={() => setHelpOpen(false)}
         onLoadWelcomeNote={handleLoadWelcomeNote}
-        onOpenExternal={(url) => window.paijieAPI.openExternal(url)}
+        onOpenExternal={(url) => void window.paijieAPI.openExternal(url)}
       />
     </div>
   )

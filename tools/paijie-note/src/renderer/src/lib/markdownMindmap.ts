@@ -57,6 +57,15 @@ function extractFrontmatter(lines: string[]): { frontmatter?: string; startIndex
   if (lines.length >= 3 && lines[0].trim() === '---') {
     for (let i = 1; i < lines.length; i++) {
       if (lines[i].trim() === '---') {
+        const inner = lines.slice(1, i)
+        // Guard against treating a document starting with a Markdown horizontal rule `---`
+        // as YAML frontmatter: require at least one YAML key-value line and no headings.
+        const looksLikeYaml =
+          inner.some((l) => /^[A-Za-z0-9_\u4e00-\u9fa5-]+\s*:/.test(l.trim())) &&
+          !inner.some((l) => HEADING_RE.test(l))
+        if (!looksLikeYaml) {
+          return { startIndex: 0 }
+        }
         return {
           frontmatter: lines.slice(0, i + 1).join('\n'),
           startIndex: i + 1
@@ -504,4 +513,52 @@ export function countMindNodes(root: NodeObj): number {
     }
   }
   return count
+}
+
+/**
+ * Fast O(N) structural node estimator for live status bar stats while typing,
+ * avoiding full tree construction on every single keystroke.
+ */
+export function estimateMarkdownNodeCount(markdown: string): number {
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n')
+  const { startIndex } = extractFrontmatter(lines)
+  let inFence: { char: string; len: number } | null = null
+  let headings = 0
+  let h1Count = 0
+  let firstIsH1 = false
+  let seen = false
+  let listItems = 0
+
+  for (let i = startIndex; i < lines.length; i++) {
+    const line = lines[i]
+    const fm = line.match(FENCE_RE)
+    if (fm) {
+      const m = fm[1]
+      if (!inFence) inFence = { char: m[0], len: m.length }
+      else if (m[0] === inFence.char && m.length >= inFence.len) inFence = null
+      continue
+    }
+    if (inFence) continue
+
+    const hm = line.match(HEADING_RE)
+    if (hm) {
+      if (!seen) {
+        seen = true
+        firstIsH1 = hm[1].length === 1
+      }
+      if (hm[1].length === 1) h1Count++
+      headings++
+      continue
+    }
+    if (LIST_RE.test(line)) {
+      if (!seen) {
+        seen = true
+        firstIsH1 = false
+      }
+      listItems++
+    }
+  }
+
+  const hasExplicitRoot = firstIsH1 && h1Count === 1
+  return (hasExplicitRoot ? 0 : 1) + headings + listItems
 }

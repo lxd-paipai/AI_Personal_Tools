@@ -16,6 +16,7 @@ export interface AppSettings {
   opacity: number
   opacityMode: OpacityMode
   autoDimOnBlur: boolean
+  focusMode: boolean
   theme: ThemeMode
   viewMode: ViewMode
   markdownSubMode: MarkdownSubMode
@@ -101,4 +102,6 @@ export interface PaiJieAPI {
   onExternalFileChange: (callback: (event: ExternalFileChangeEvent) => void) => () => void
   onMenuCommand: (callback: (command: string) => void) => () => void
   onOpenFileFromOS: (callback: (filePath: string) => void) => () => void
+  onRequestFlushBeforeQuit: (callback: () => void) => () => void
+  notifyFlushComplete: () => void
 }

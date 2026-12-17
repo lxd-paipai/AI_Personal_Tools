@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react'
+import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { EditorState, Compartment } from '@codemirror/state'
 import {
   EditorView,
@@ -15,10 +15,13 @@ import { searchKeymap, highlightSelectionMatches } from '@codemirror/search'
 import { tags } from '@lezer/highlight'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { Bold, Code, Italic, Link2, Strikethrough } from 'lucide-react'
 import type { MarkdownSubMode, ThemeMode } from '@shared/types'
 
 export interface MarkdownEditorHandle {
-  applyFormat: (action: 'heading' | 'bold' | 'list' | 'checkbox' | 'code') => void
+  applyFormat: (
+    action: 'heading' | 'bold' | 'italic' | 'strike' | 'list' | 'checkbox' | 'code' | 'link'
+  ) => void
   focus: () => void
 }
 
@@ -29,6 +32,11 @@ interface MarkdownEditorProps {
   theme: ThemeMode
   surfaceAlpha: number
   onOpenExternal: (url: string) => void
+}
+
+interface SelectionPopoverState {
+  left: number
+  top: number
 }
 
 function createEditorTheme(isDark: boolean) {
@@ -43,13 +51,13 @@ function createEditorTheme(isDark: boolean) {
         borderLeftWidth: '2px'
       },
       '.cm-activeLine': {
-        backgroundColor: isDark ? 'rgba(30, 41, 59, 0.55)' : 'rgba(241, 245, 249, 0.72)'
+        backgroundColor: isDark ? 'rgba(30, 41, 59, 0.45)' : 'rgba(241, 245, 249, 0.65)'
       },
       '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
-        backgroundColor: isDark ? 'rgba(56, 189, 248, 0.28)' : 'rgba(37, 99, 235, 0.18)'
+        backgroundColor: isDark ? 'rgba(56, 189, 248, 0.28)' : 'rgba(37, 99, 235, 0.16)'
       },
       '.cm-placeholder': {
-        color: isDark ? '#64748b' : '#64748b'
+        color: isDark ? '#64748b' : '#94a3b8'
       }
     },
     { dark: isDark }
@@ -94,51 +102,113 @@ function createHighlightStyle(isDark: boolean) {
   ])
 }
 
+/**
+ * Smart Markdown inline wrapper: unwraps if already wrapped (either inside or around selection),
+ * otherwise wraps cleanly.
+ */
+function smartToggleWrap(view: EditorView, prefix: string, suffix: string, fallback: string) {
+  const { from, to } = view.state.selection.main
+  const docLen = view.state.doc.length
+  const selected = view.state.sliceDoc(from, to)
+
+  // Case 1: Surrounding characters outside selection match prefix/suffix -> unwrap
+  if (from >= prefix.length && to + suffix.length <= docLen) {
+    const before = view.state.sliceDoc(from - prefix.length, from)
+    const after = view.state.sliceDoc(to, to + suffix.length)
+    if (before === prefix && after === suffix) {
+      view.dispatch({
+        changes: { from: from - prefix.length, to: to + suffix.length, insert: selected },
+        selection: { anchor: from - prefix.length, head: from - prefix.length + selected.length }
+      })
+      view.focus()
+      return
+    }
+  }
+
+  // Case 2: Selected text itself starts with prefix & ends with suffix -> unwrap
+  if (
+    selected.length >= prefix.length + suffix.length &&
+    selected.startsWith(prefix) &&
+    selected.endsWith(suffix)
+  ) {
+    const inner = selected.slice(prefix.length, selected.length - suffix.length)
+    view.dispatch({
+      changes: { from, to, insert: inner },
+      selection: { anchor: from, head: from + inner.length }
+    })
+    view.focus()
+    return
+  }
+
+  // Case 3: Wrap selected text (or fallback placeholder)
+  const text = selected || fallback
+  const insert = `${prefix}${text}${suffix}`
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: {
+      anchor: from + prefix.length,
+      head: from + prefix.length + text.length
+    }
+  })
+  view.focus()
+}
+
+function insertLink(view: EditorView) {
+  const { from, to } = view.state.selection.main
+  const selected = view.state.sliceDoc(from, to) || '链接文字'
+  const insert = `[${selected}](https://)`
+  const urlStart = from + selected.length + 3
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: urlStart, head: urlStart + 8 }
+  })
+  view.focus()
+}
+
+function toggleLinePrefix(view: EditorView, prefix: string) {
+  const { from } = view.state.selection.main
+  const line = view.state.doc.lineAt(from)
+  const insert = line.text.startsWith(prefix)
+    ? line.text.slice(prefix.length)
+    : `${prefix}${line.text}`
+  view.dispatch({
+    changes: { from: line.from, to: line.to, insert },
+    selection: { anchor: line.from + insert.length }
+  })
+  view.focus()
+}
+
 export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
   ({ value, onChange, subMode, theme, surfaceAlpha, onOpenExternal }, ref) => {
+    const containerRef = useRef<HTMLDivElement>(null)
     const editorHostRef = useRef<HTMLDivElement>(null)
     const viewRef = useRef<EditorView | null>(null)
     const onChangeRef = useRef(onChange)
     onChangeRef.current = onChange
 
+    const [selPopover, setSelPopover] = useState<SelectionPopoverState | null>(null)
+
     const themeCompartment = useMemo(() => new Compartment(), [])
     const highlightCompartment = useMemo(() => new Compartment(), [])
 
-    const toggleWrap = (view: EditorView, prefix: string, suffix: string, fallback: string) => {
-      const { from, to } = view.state.selection.main
-      const selected = view.state.sliceDoc(from, to) || fallback
-      const insert = `${prefix}${selected}${suffix}`
-      view.dispatch({
-        changes: { from, to, insert },
-        selection: {
-          anchor: from + prefix.length,
-          head: from + prefix.length + selected.length
-        }
-      })
-      view.focus()
-    }
-
-    const insertLinePrefix = (view: EditorView, prefix: string) => {
-      const { from } = view.state.selection.main
-      const line = view.state.doc.lineAt(from)
-      const insert = line.text.startsWith(prefix) ? line.text.slice(prefix.length) : `${prefix}${line.text}`
-      view.dispatch({
-        changes: { from: line.from, to: line.to, insert },
-        selection: { anchor: line.from + insert.length }
-      })
-      view.focus()
+    const applyAction = (
+      action: 'heading' | 'bold' | 'italic' | 'strike' | 'list' | 'checkbox' | 'code' | 'link'
+    ) => {
+      const view = viewRef.current
+      if (!view) return
+      if (action === 'bold') smartToggleWrap(view, '**', '**', '加粗文字')
+      else if (action === 'italic') smartToggleWrap(view, '*', '*', '斜体文字')
+      else if (action === 'strike') smartToggleWrap(view, '~~', '~~', '删除线')
+      else if (action === 'code') smartToggleWrap(view, '`', '`', 'code')
+      else if (action === 'link') insertLink(view)
+      else if (action === 'heading') toggleLinePrefix(view, '## ')
+      else if (action === 'list') toggleLinePrefix(view, '- ')
+      else if (action === 'checkbox') toggleLinePrefix(view, '- [ ] ')
+      setSelPopover(null)
     }
 
     useImperativeHandle(ref, () => ({
-      applyFormat: (action) => {
-        const view = viewRef.current
-        if (!view) return
-        if (action === 'bold') toggleWrap(view, '**', '**', '加粗文字')
-        if (action === 'code') toggleWrap(view, '`', '`', 'code')
-        if (action === 'heading') insertLinePrefix(view, '## ')
-        if (action === 'list') insertLinePrefix(view, '- ')
-        if (action === 'checkbox') insertLinePrefix(view, '- [ ] ')
-      },
+      applyFormat: applyAction,
       focus: () => {
         viewRef.current?.focus()
       }
@@ -154,25 +224,57 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         {
           key: 'Mod-b',
           run: (view) => {
-            toggleWrap(view, '**', '**', '加粗文字')
+            smartToggleWrap(view, '**', '**', '加粗文字')
             return true
           }
         },
         {
           key: 'Mod-i',
           run: (view) => {
-            toggleWrap(view, '*', '*', '斜体文字')
+            smartToggleWrap(view, '*', '*', '斜体文字')
             return true
           }
         },
         {
           key: 'Mod-`',
           run: (view) => {
-            toggleWrap(view, '`', '`', 'code')
+            smartToggleWrap(view, '`', '`', 'code')
+            return true
+          }
+        },
+        {
+          key: 'Mod-Shift-x',
+          run: (view) => {
+            smartToggleWrap(view, '~~', '~~', '删除线')
             return true
           }
         }
       ])
+
+      const updateSelectionPopover = (view: EditorView) => {
+        const sel = view.state.selection.main
+        if (sel.empty || !view.hasFocus) {
+          setSelPopover(null)
+          return
+        }
+        const selectedText = view.state.sliceDoc(sel.from, sel.to)
+        // Only show micro-toolbar for single-line / concise inline selections
+        if (!selectedText.trim() || selectedText.includes('\n')) {
+          setSelPopover(null)
+          return
+        }
+        const coords = view.coordsAtPos(sel.from)
+        const endCoords = view.coordsAtPos(sel.to)
+        const wrap = containerRef.current?.getBoundingClientRect()
+        if (!coords || !wrap) {
+          setSelPopover(null)
+          return
+        }
+        const midX = endCoords ? (coords.left + endCoords.right) / 2 : coords.left
+        const relLeft = Math.max(96, Math.min(wrap.width - 96, midX - wrap.left))
+        const relTop = Math.max(8, coords.top - wrap.top - 40)
+        setSelPopover({ left: relLeft, top: relTop })
+      }
 
       const state = EditorState.create({
         doc: value,
@@ -183,7 +285,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
           highlightSelectionMatches(),
           bracketMatching(),
           EditorView.lineWrapping,
-          cmPlaceholder('开始记录你的想法... 支持标准 Markdown 语法，随时切换思维导图模式'),
+          cmPlaceholder('开始记录你的想法... 支持标准 Markdown，按 Ctrl/Cmd+K 打开命令面板'),
           markdown({ base: markdownLanguage, codeLanguages: languages }),
           themeCompartment.of(createEditorTheme(isDark)),
           highlightCompartment.of(syntaxHighlighting(createHighlightStyle(isDark))),
@@ -192,6 +294,9 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
               onChangeRef.current(update.state.doc.toString())
+            }
+            if (update.selectionSet || update.focusChanged || update.geometryChanged) {
+              updateSelectionPopover(update.view)
             }
           })
         ]
@@ -244,7 +349,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
           continue
         }
         if (inFence) continue
-        const match = line.match(/^([ \t]*(?:[-*+]|\d+[.)])\s+)\[( |x|X)\](.*)$/)
+        const match = line.match(/^([ \t]*(?:>\s*)*(?:[-*+]|\d+[.)])\s+)\[( |x|X)\](.*)$/)
         if (match) {
           if (count === targetIndex) {
             const nextState = match[2].toLowerCase() === 'x' ? ' ' : 'x'
@@ -268,15 +373,70 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
 
     return (
       <div
-        className="pj-surface-transition flex h-full w-full min-h-0 overflow-hidden"
+        ref={containerRef}
+        className="pj-surface-transition relative flex h-full w-full min-h-0 overflow-hidden"
         style={{ backgroundColor: surfaceBg }}
       >
         <div
           ref={editorHostRef}
           className={`h-full min-w-0 select-text ${
-            !showEditor ? 'hidden' : showPreview ? 'w-1/2 border-r border-slate-200/80 dark:border-slate-700/80' : 'w-full'
+            !showEditor
+              ? 'hidden'
+              : showPreview
+                ? 'w-1/2 border-r border-slate-200/80 dark:border-slate-700/80'
+                : 'w-full'
           }`}
         />
+
+        {/* Bear/Notion-style floating selection micro-toolbar */}
+        {showEditor && selPopover && (
+          <div
+            onMouseDown={(e) => e.preventDefault()}
+            style={{ left: selPopover.left, top: selPopover.top }}
+            className="absolute z-30 -translate-x-1/2 flex items-center gap-0.5 rounded-lg border border-slate-700/80 bg-slate-900/95 px-1 py-1 text-slate-100 shadow-lg backdrop-blur dark:border-slate-600 dark:bg-slate-800/95"
+          >
+            <button
+              type="button"
+              onClick={() => applyAction('bold')}
+              title="加粗 / 取消加粗 (Ctrl/Cmd+B)"
+              className="p-1 rounded hover:bg-slate-700 transition-colors"
+            >
+              <Bold className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => applyAction('italic')}
+              title="斜体 / 取消斜体 (Ctrl/Cmd+I)"
+              className="p-1 rounded hover:bg-slate-700 transition-colors"
+            >
+              <Italic className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => applyAction('strike')}
+              title="删除线 (Ctrl/Cmd+Shift+X)"
+              className="p-1 rounded hover:bg-slate-700 transition-colors"
+            >
+              <Strikethrough className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => applyAction('code')}
+              title="行内代码 (Ctrl/Cmd+`)"
+              className="p-1 rounded hover:bg-slate-700 transition-colors"
+            >
+              <Code className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => applyAction('link')}
+              title="插入超链接"
+              className="p-1 rounded hover:bg-slate-700 transition-colors"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {showPreview && (
           <div
