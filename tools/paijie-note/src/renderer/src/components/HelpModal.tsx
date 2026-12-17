@@ -53,15 +53,15 @@ export const HelpModal: React.FC<HelpModalProps> = ({
       ]
     },
     {
-      title: '模式切换与思维导图',
+      title: '模式切换、导图与流程图',
       items: [
         { label: '快速切换 Markdown / 思维导图', keys: `${mod} + M` },
-        { label: 'Markdown / 思维导图 / 双栏视图', keys: `${mod} + 1 / 2 / 3` },
-        { label: '导图新增子节点', keys: 'Tab' },
-        { label: '导图新增同级节点', keys: 'Enter' },
+        { label: 'Markdown / 导图 / 流程图 / 双栏视图', keys: `${mod} + 1 / 2 / 3 / 4` },
+        { label: '导图新增子节点 / 同级节点', keys: 'Tab / Enter' },
         { label: '导图直接覆写节点文字', keys: '选中节点直接打字（支持中文输入法）' },
         { label: '导图微调节点文字 / 取消编辑', keys: 'Space / F2 / 双击 · Esc 取消' },
-        { label: '导图删除选中节点', keys: 'Delete / Backspace' }
+        { label: '导图 / 流程图删除选中元素', keys: 'Delete / Backspace' },
+        { label: '流程图改字 / 连线条件', keys: '双击节点改字 · 拖圆点连线 · 双击连线改条件' }
       ]
     },
     {
@@ -92,7 +92,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-semibold">派捷笔记 · 快速上手</h2>
                 <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-blue-50 text-blue-600 dark:bg-blue-950/70 dark:text-sky-300">
-                  v0.3.0
+                  v0.4.0
                 </span>
               </div>
             </div>

@@ -9,6 +9,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   opacityMode: 'background',
   autoDimOnBlur: false,
   focusMode: false,
+  livePreview: true,
   theme: 'light',
   viewMode: 'markdown',
   markdownSubMode: 'edit',
@@ -46,6 +47,7 @@ export class SettingsStore {
         opacityMode: parsed.opacityMode === 'window' ? 'window' : 'background',
         autoDimOnBlur: Boolean(parsed.autoDimOnBlur),
         focusMode: Boolean(parsed.focusMode),
+        livePreview: parsed.livePreview !== false,
         opacity: clampOpacity(
           parsed.opacity ?? DEFAULT_SETTINGS.opacity,
           parsed.opacityMode === 'window' ? 'window' : 'background'

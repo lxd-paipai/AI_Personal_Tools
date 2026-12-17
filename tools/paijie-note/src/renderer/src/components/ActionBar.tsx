@@ -13,6 +13,7 @@ import {
   PanelLeft,
   Save,
   SaveAll,
+  Sparkles,
   SquarePen,
   Trash2
 } from 'lucide-react'
@@ -21,6 +22,7 @@ import type { MarkdownSubMode, MindMapDirection, ViewMode } from '@shared/types'
 interface ActionBarProps {
   viewMode: ViewMode
   markdownSubMode: MarkdownSubMode
+  livePreview: boolean
   mindMapDirection: MindMapDirection
   autoSave: boolean
   recentFiles: string[]
@@ -32,10 +34,11 @@ interface ActionBarProps {
   onSave: () => void
   onSaveAs: () => void
   onToggleAutoSave: () => void
+  onToggleLivePreview: () => void
   onMarkdownSubModeChange: (mode: MarkdownSubMode) => void
   onFormatMarkdown: (action: 'heading' | 'bold' | 'list' | 'checkbox' | 'code') => void
   onMindMapDirectionChange: (dir: MindMapDirection) => void
-  onExportMindMap: (format: 'png' | 'svg') => void
+  onExportDiagram: (format: 'png' | 'svg') => void
 }
 
 function getBaseName(filePath: string): string {
@@ -46,6 +49,7 @@ function getBaseName(filePath: string): string {
 export const ActionBar: React.FC<ActionBarProps> = ({
   viewMode,
   markdownSubMode,
+  livePreview,
   mindMapDirection,
   autoSave,
   recentFiles,
@@ -57,10 +61,11 @@ export const ActionBar: React.FC<ActionBarProps> = ({
   onSave,
   onSaveAs,
   onToggleAutoSave,
+  onToggleLivePreview,
   onMarkdownSubModeChange,
   onFormatMarkdown,
   onMindMapDirectionChange,
-  onExportMindMap
+  onExportDiagram
 }) => {
   const [showRecent, setShowRecent] = useState(false)
   const [showExport, setShowExport] = useState(false)
@@ -232,6 +237,26 @@ export const ActionBar: React.FC<ActionBarProps> = ({
               </div>
             )}
 
+            {markdownSubMode !== 'preview' && (
+              <button
+                type="button"
+                onClick={onToggleLivePreview}
+                title={
+                  livePreview
+                    ? '实时排版已开：光标离开行自动隐藏 Markdown 语法符号（点击切回纯源码）'
+                    : '点击开启类 Obsidian 实时排版（非当前行自动隐藏 # / ** 等符号）'
+                }
+                className={`hidden sm:flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] border transition-colors ${
+                  livePreview
+                    ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-sky-300'
+                    : 'border-slate-200 text-slate-500 hover:text-slate-700 dark:border-slate-700 dark:text-slate-400'
+                }`}
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>实时排版</span>
+              </button>
+            )}
+
             <div className="flex items-center bg-slate-100 dark:bg-slate-900 rounded-md p-0.5">
               {(
                 [
@@ -259,36 +284,38 @@ export const ActionBar: React.FC<ActionBarProps> = ({
           </>
         )}
 
-        {(viewMode === 'mindmap' || viewMode === 'split') && (
+        {(viewMode === 'mindmap' || viewMode === 'split' || viewMode === 'flowchart') && (
           <>
-            <div className="flex items-center bg-slate-100 dark:bg-slate-900 rounded-md p-0.5">
-              {(
-                [
-                  { id: 1 as MindMapDirection, label: '右向' },
-                  { id: 2 as MindMapDirection, label: '双向' },
-                  { id: 0 as MindMapDirection, label: '左向' }
-                ] as const
-              ).map((dir) => (
-                <button
-                  key={dir.id}
-                  type="button"
-                  onClick={() => onMindMapDirectionChange(dir.id)}
-                  className={`px-2 py-0.5 rounded text-[11px] transition-colors ${
-                    mindMapDirection === dir.id
-                      ? 'bg-white text-blue-600 shadow-sm dark:bg-slate-700 dark:text-sky-300'
-                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {dir.label}
-                </button>
-              ))}
-            </div>
+            {(viewMode === 'mindmap' || viewMode === 'split') && (
+              <div className="flex items-center bg-slate-100 dark:bg-slate-900 rounded-md p-0.5">
+                {(
+                  [
+                    { id: 1 as MindMapDirection, label: '右向' },
+                    { id: 2 as MindMapDirection, label: '双向' },
+                    { id: 0 as MindMapDirection, label: '左向' }
+                  ] as const
+                ).map((dir) => (
+                  <button
+                    key={dir.id}
+                    type="button"
+                    onClick={() => onMindMapDirectionChange(dir.id)}
+                    className={`px-2 py-0.5 rounded text-[11px] transition-colors ${
+                      mindMapDirection === dir.id
+                        ? 'bg-white text-blue-600 shadow-sm dark:bg-slate-700 dark:text-sky-300'
+                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {dir.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="relative" ref={exportRef}>
               <button
                 type="button"
                 onClick={() => setShowExport((v) => !v)}
-                title="导出思维导图图片"
+                title={viewMode === 'flowchart' ? '导出流程图图片' : '导出思维导图图片'}
                 className="flex items-center gap-1 px-2 py-1 rounded-md text-xs hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -300,7 +327,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
                     type="button"
                     onClick={() => {
                       setShowExport(false)
-                      onExportMindMap('png')
+                      onExportDiagram('png')
                     }}
                     className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs hover:bg-slate-100 dark:hover:bg-slate-700"
                   >
@@ -310,7 +337,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
                     type="button"
                     onClick={() => {
                       setShowExport(false)
-                      onExportMindMap('svg')
+                      onExportDiagram('svg')
                     }}
                     className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs hover:bg-slate-100 dark:hover:bg-slate-700"
                   >

@@ -1,4 +1,4 @@
-export type ViewMode = 'markdown' | 'mindmap' | 'split'
+export type ViewMode = 'markdown' | 'mindmap' | 'flowchart' | 'split'
 export type MarkdownSubMode = 'edit' | 'split' | 'preview'
 export type ThemeMode = 'light' | 'dark'
 export type MindMapDirection = 0 | 1 | 2
@@ -17,6 +17,7 @@ export interface AppSettings {
   opacityMode: OpacityMode
   autoDimOnBlur: boolean
   focusMode: boolean
+  livePreview: boolean
   theme: ThemeMode
   viewMode: ViewMode
   markdownSubMode: MarkdownSubMode

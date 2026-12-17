@@ -1,7 +1,11 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
-import { EditorState, Compartment } from '@codemirror/state'
+import { EditorState, Compartment, RangeSetBuilder } from '@codemirror/state'
 import {
+  Decoration,
+  type DecorationSet,
   EditorView,
+  ViewPlugin,
+  type ViewUpdate,
   keymap,
   highlightActiveLine,
   placeholder as cmPlaceholder,
@@ -10,13 +14,14 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { languages } from '@codemirror/language-data'
-import { HighlightStyle, syntaxHighlighting, bracketMatching } from '@codemirror/language'
+import { HighlightStyle, syntaxHighlighting, bracketMatching, syntaxTree } from '@codemirror/language'
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search'
 import { tags } from '@lezer/highlight'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Bold, Code, Italic, Link2, Strikethrough } from 'lucide-react'
 import type { MarkdownSubMode, ThemeMode } from '@shared/types'
+import { MermaidPreviewBlock } from './MermaidPreviewBlock'
 
 export interface MarkdownEditorHandle {
   applyFormat: (
@@ -29,9 +34,11 @@ interface MarkdownEditorProps {
   value: string
   onChange: (value: string) => void
   subMode: MarkdownSubMode
+  livePreview: boolean
   theme: ThemeMode
   surfaceAlpha: number
   onOpenExternal: (url: string) => void
+  onOpenFlowchart?: () => void
 }
 
 interface SelectionPopoverState {
@@ -178,8 +185,87 @@ function toggleLinePrefix(view: EditorView, prefix: string) {
   view.focus()
 }
 
+const HIDDEN_MARK_NODES = new Set([
+  'HeaderMark',
+  'EmphasisMark',
+  'StrikethroughMark',
+  'CodeMark'
+])
+
+/**
+ * Obsidian-style Live Preview extension for CodeMirror 6:
+ * hides raw Markdown markers (##, **, *, ~~, `) on non-active lines while revealing
+ * raw source immediately when the cursor enters a line. Safe with CJK IME.
+ */
+function createLivePreviewExtension() {
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet
+
+      constructor(view: EditorView) {
+        this.decorations = this.build(view)
+      }
+
+      update(update: ViewUpdate) {
+        if (update.docChanged || update.selectionSet || update.viewportChanged) {
+          this.decorations = this.build(update.view)
+        }
+      }
+
+      build(view: EditorView): DecorationSet {
+        const builder = new RangeSetBuilder<Decoration>()
+        const doc = view.state.doc
+        const sel = view.state.selection.main
+        const activeStartLine = doc.lineAt(sel.from).number
+        const activeEndLine = doc.lineAt(sel.to).number
+
+        const ranges: Array<{ from: number; to: number }> = []
+
+        for (const { from, to } of view.visibleRanges) {
+          syntaxTree(view.state).iterate({
+            from,
+            to,
+            enter: (node) => {
+              // Skip fenced code blocks completely
+              if (node.name === 'FencedCode') return false
+              if (!HIDDEN_MARK_NODES.has(node.name)) return
+
+              const line = doc.lineAt(node.from)
+              if (line.number >= activeStartLine && line.number <= activeEndLine) return
+
+              let hideTo = node.to
+              // Also absorb the single trailing space after ATX heading marks (`## `)
+              if (node.name === 'HeaderMark' && doc.sliceString(hideTo, hideTo + 1) === ' ') {
+                hideTo += 1
+              }
+              if (hideTo > node.from) {
+                ranges.push({ from: node.from, to: hideTo })
+              }
+            }
+          })
+        }
+
+        ranges.sort((a, b) => a.from - b.from || a.to - b.to)
+        let lastEnd = -1
+        for (const r of ranges) {
+          if (r.from >= lastEnd) {
+            builder.add(r.from, r.to, Decoration.replace({}))
+            lastEnd = r.to
+          }
+        }
+
+        return builder.finish()
+      }
+    },
+    { decorations: (v) => v.decorations }
+  )
+}
+
 export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
-  ({ value, onChange, subMode, theme, surfaceAlpha, onOpenExternal }, ref) => {
+  (
+    { value, onChange, subMode, livePreview, theme, surfaceAlpha, onOpenExternal, onOpenFlowchart },
+    ref
+  ) => {
     const containerRef = useRef<HTMLDivElement>(null)
     const editorHostRef = useRef<HTMLDivElement>(null)
     const viewRef = useRef<EditorView | null>(null)
@@ -190,6 +276,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
 
     const themeCompartment = useMemo(() => new Compartment(), [])
     const highlightCompartment = useMemo(() => new Compartment(), [])
+    const livePreviewCompartment = useMemo(() => new Compartment(), [])
 
     const applyAction = (
       action: 'heading' | 'bold' | 'italic' | 'strike' | 'list' | 'checkbox' | 'code' | 'link'
@@ -289,6 +376,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
           markdown({ base: markdownLanguage, codeLanguages: languages }),
           themeCompartment.of(createEditorTheme(isDark)),
           highlightCompartment.of(syntaxHighlighting(createHighlightStyle(isDark))),
+          livePreviewCompartment.of(livePreview ? createLivePreviewExtension() : []),
           customKeymap,
           keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
           EditorView.updateListener.of((update) => {
@@ -336,6 +424,15 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         ]
       })
     }, [theme, themeCompartment, highlightCompartment])
+
+    // Sync Live Preview toggle without recreating editor
+    useEffect(() => {
+      const view = viewRef.current
+      if (!view) return
+      view.dispatch({
+        effects: livePreviewCompartment.reconfigure(livePreview ? createLivePreviewExtension() : [])
+      })
+    }, [livePreview, livePreviewCompartment])
 
     // Toggle task checkbox at N-th task item directly in Markdown source
     const toggleTaskCheckboxAtIndex = (targetIndex: number) => {
@@ -448,6 +545,26 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
                 components={{
+                  pre: ({ children }) => {
+                    const child = React.Children.toArray(children)[0]
+                    if (
+                      React.isValidElement<{ className?: string; children?: React.ReactNode }>(
+                        child
+                      ) &&
+                      typeof child.props.className === 'string' &&
+                      child.props.className.includes('language-mermaid')
+                    ) {
+                      const code = String(child.props.children ?? '').trim()
+                      return (
+                        <MermaidPreviewBlock
+                          code={code}
+                          theme={theme}
+                          onOpenVisualEditor={onOpenFlowchart}
+                        />
+                      )
+                    }
+                    return <pre>{children}</pre>
+                  },
                   a: ({ href, children, ...props }) => (
                     <a
                       {...props}

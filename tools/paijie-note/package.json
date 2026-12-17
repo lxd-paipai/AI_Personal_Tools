@@ -1,6 +1,6 @@
 {
   "name": "paijie-note",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "派捷笔记 - 可固定在桌面最上层的 Markdown 与思维导图双模式本地笔记工具",
   "author": "lxd-paipai",
   "license": "MIT",
@@ -27,7 +27,10 @@
     "@codemirror/search": "^6.5.8",
     "@codemirror/state": "^6.5.0",
     "@codemirror/view": "^6.36.0",
+    "@dagrejs/dagre": "^3.1.5",
     "@lezer/highlight": "^1.2.1",
+    "@xyflow/react": "^13.1.0",
+    "html-to-image": "^1.11.13",
     "lucide-react": "^0.469.0",
     "mind-elixir": "^4.5.0",
     "react": "^18.3.1",

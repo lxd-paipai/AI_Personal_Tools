@@ -1,6 +1,6 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import MindElixir, { type MindElixirInstance, type NodeObj, type Theme } from 'mind-elixir'
-import { Crosshair, FileText, Maximize2, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Crosshair, FileText, Focus, Maximize2, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { MindMapDirection, ThemeMode } from '@shared/types'
 import {
   markdownToMindData,
@@ -143,7 +143,12 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
     const onChangeRef = useRef(onMarkdownChange)
     onChangeRef.current = onMarkdownChange
 
-    const [selectedNode, setSelectedNode] = useState<{ id: string; topic: string } | null>(null)
+    const [selectedNode, setSelectedNode] = useState<{
+      id: string
+      topic: string
+      isRoot?: boolean
+    } | null>(null)
+    const [isFocusBranch, setIsFocusBranch] = useState(false)
     const [noteDrawerOpen, setNoteDrawerOpen] = useState(false)
     const [noteDraft, setNoteDraft] = useState('')
     const [scaleValue, setScaleValue] = useState(1)
@@ -482,7 +487,11 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
 
       mind.bus.addListener('selectNode', (node: NodeObj) => {
         if (!node) return
-        setSelectedNode({ id: node.id, topic: node.topic })
+        setSelectedNode({
+          id: node.id,
+          topic: node.topic,
+          isRoot: node.id === mind.nodeData?.id
+        })
         setNoteDraft(metaByIdRef.current.get(node.id)?.body || '')
         setTimeout(() => {
           positionAndFocusProxy(true)
@@ -491,7 +500,11 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
 
       mind.bus.addListener('selectNewNode', (node: NodeObj) => {
         if (!node) return
-        setSelectedNode({ id: node.id, topic: node.topic })
+        setSelectedNode({
+          id: node.id,
+          topic: node.topic,
+          isRoot: node.id === mind.nodeData?.id
+        })
         setNoteDraft(metaByIdRef.current.get(node.id)?.body || '')
       })
 
@@ -503,7 +516,11 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
       mind.bus.addListener('selectNodes', (nodes: NodeObj[]) => {
         if (nodes && nodes.length === 1) {
           const node = nodes[0]
-          setSelectedNode({ id: node.id, topic: node.topic })
+          setSelectedNode({
+            id: node.id,
+            topic: node.topic,
+            isRoot: node.id === mind.nodeData?.id
+          })
           setNoteDraft(metaByIdRef.current.get(node.id)?.body || '')
           setTimeout(() => {
             positionAndFocusProxy(true)
@@ -857,23 +874,57 @@ export const MindMapView = forwardRef<MindMapViewHandle, MindMapViewProps>(
           <span>Esc 取消</span>
         </div>
 
-        {/* Bottom-right node note trigger */}
-        {selectedNode && !noteDrawerOpen && (
+        {/* Top-right Focus Branch exit pill (MindNode style) */}
+        {isFocusBranch && (
           <button
             type="button"
             onClick={() => {
-              setNoteDraft(metaByIdRef.current.get(selectedNode.id)?.body || '')
-              setNoteDrawerOpen(true)
+              mindRef.current?.cancelFocus()
+              setIsFocusBranch(false)
             }}
-            className={`absolute bottom-3 right-3 z-20 flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium shadow-sm transition-colors ${
-              selectedHasNote
-                ? 'border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-700 dark:bg-blue-950 dark:text-sky-300'
-                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-            }`}
+            className="absolute top-3 right-3 z-20 flex items-center gap-1.5 rounded-full border border-indigo-300 bg-indigo-50/95 px-3 py-1 text-xs font-medium text-indigo-700 shadow-sm hover:bg-indigo-100 dark:border-indigo-700 dark:bg-indigo-950/95 dark:text-indigo-300 transition-colors"
           >
-            <FileText className="w-3.5 h-3.5" />
-            <span>{selectedHasNote ? '查看 / 编辑节点正文' : '添加节点备注'}</span>
+            <Focus className="w-3.5 h-3.5" />
+            <span>退出分支专注 · 显示全图</span>
           </button>
+        )}
+
+        {/* Bottom-right node focus & note triggers */}
+        {selectedNode && !noteDrawerOpen && (
+          <div className="absolute bottom-3 right-3 z-20 flex items-center gap-1.5">
+            {!selectedNode.isRoot && !isFocusBranch && (
+              <button
+                type="button"
+                onClick={() => {
+                  const mind = mindRef.current
+                  if (mind?.currentNode) {
+                    mind.focusNode(mind.currentNode)
+                    setIsFocusBranch(true)
+                  }
+                }}
+                title="只专注查看与编辑当前选中分支"
+                className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 shadow-sm hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 transition-colors"
+              >
+                <Focus className="w-3.5 h-3.5" />
+                <span>专注分支</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setNoteDraft(metaByIdRef.current.get(selectedNode.id)?.body || '')
+                setNoteDrawerOpen(true)
+              }}
+              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium shadow-sm transition-colors ${
+                selectedHasNote
+                  ? 'border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-700 dark:bg-blue-950 dark:text-sky-300'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>{selectedHasNote ? '查看 / 编辑节点正文' : '添加节点备注'}</span>
+            </button>
+          </div>
         )}
 
         {/* Node Body Note Drawer */}

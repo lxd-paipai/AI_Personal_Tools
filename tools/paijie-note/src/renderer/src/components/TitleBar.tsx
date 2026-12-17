@@ -14,6 +14,7 @@ import {
   Pin,
   PinOff,
   Sun,
+  Workflow,
   X
 } from 'lucide-react'
 import type { OpacityMode, ThemeMode, ViewMode } from '@shared/types'
@@ -95,15 +96,21 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     },
     {
       id: 'mindmap',
-      label: '思维导图',
+      label: '导图',
       icon: <Network className="w-3.5 h-3.5" />,
       title: '思维导图模式 (Ctrl/Cmd+2)'
+    },
+    {
+      id: 'flowchart',
+      label: '流程图',
+      icon: <Workflow className="w-3.5 h-3.5" />,
+      title: '可视化流程图模式，双向同步 Mermaid 代码块 (Ctrl/Cmd+3)'
     },
     {
       id: 'split',
       label: '双栏',
       icon: <Columns2 className="w-3.5 h-3.5" />,
-      title: 'Markdown + 思维导图双栏联动 (Ctrl/Cmd+3)'
+      title: 'Markdown + 思维导图双栏联动 (Ctrl/Cmd+4)'
     }
   ]
 

@@ -15,8 +15,10 @@ import {
   RefreshCw,
   Save,
   SaveAll,
+  Sparkles,
   Sun,
-  Upload
+  Upload,
+  Workflow
 } from 'lucide-react'
 import type {
   MarkdownSubMode,
@@ -29,6 +31,7 @@ import { TitleBar } from './components/TitleBar'
 import { ActionBar } from './components/ActionBar'
 import { MarkdownEditor, type MarkdownEditorHandle } from './components/MarkdownEditor'
 import { MindMapView, type MindMapViewHandle } from './components/MindMapView'
+import { FlowchartView, type FlowchartViewHandle } from './components/FlowchartView'
 import { StatusBar } from './components/StatusBar'
 import { HelpModal } from './components/HelpModal'
 import { CommandPalette, type CommandItem } from './components/CommandPalette'
@@ -64,6 +67,7 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>('light')
   const [autoSave, setAutoSave] = useState<boolean>(true)
   const [focusMode, setFocusMode] = useState<boolean>(false)
+  const [livePreview, setLivePreview] = useState<boolean>(true)
   const [splitRatio, setSplitRatio] = useState<number>(44)
   const [windowState, setWindowState] = useState<WindowStateSnapshot>({
     alwaysOnTop: true,
@@ -89,6 +93,7 @@ export default function App() {
 
   const editorRef = useRef<MarkdownEditorHandle>(null)
   const mindMapRef = useRef<MindMapViewHandle>(null)
+  const flowchartRef = useRef<FlowchartViewHandle>(null)
   const splitContainerRef = useRef<HTMLDivElement>(null)
   const toastTimerRef = useRef<number | null>(null)
   const saveMsgTimerRef = useRef<number | null>(null)
@@ -137,6 +142,7 @@ export default function App() {
         setMindMapDirection(settings.mindMapDirection)
         setAutoSave(settings.autoSave)
         setFocusMode(Boolean(settings.focusMode))
+        setLivePreview(settings.livePreview !== false)
         setRecentFiles(settings.recentFiles)
 
         if (initialFile) {
@@ -429,6 +435,14 @@ export default function App() {
     })
   }, [])
 
+  const handleToggleLivePreview = useCallback(() => {
+    setLivePreview((prev) => {
+      const next = !prev
+      window.paijieAPI.updateSettings({ livePreview: next })
+      return next
+    })
+  }, [])
+
   const handleToggleTheme = useCallback(() => {
     setTheme((prev) => {
       const next: ThemeMode = prev === 'dark' ? 'light' : 'dark'
@@ -505,6 +519,9 @@ export default function App() {
         handleViewModeChange('mindmap')
       } else if (key === '3') {
         e.preventDefault()
+        handleViewModeChange('flowchart')
+      } else if (key === '4') {
+        e.preventDefault()
         handleViewModeChange('split')
       }
     }
@@ -521,14 +538,22 @@ export default function App() {
     windowState.alwaysOnTop
   ])
 
-  const handleExportMindMap = useCallback(
+  const handleExportDiagram = useCallback(
     async (format: 'png' | 'svg') => {
-      const data = await mindMapRef.current?.exportImage(format)
+      const isFlow = viewMode === 'flowchart'
+      const data = isFlow
+        ? await flowchartRef.current?.exportImage(format)
+        : await mindMapRef.current?.exportImage(format)
       if (!data) {
-        showToast('请先切换到思维导图或双栏模式后再导出')
+        showToast('请先切换到思维导图、流程图或双栏模式后再导出')
         return
       }
-      const res = await window.paijieAPI.exportBinaryFile(data, rootFallbackTitle(fileName), format)
+      const suffix = isFlow ? '-flowchart' : ''
+      const res = await window.paijieAPI.exportBinaryFile(
+        data,
+        `${rootFallbackTitle(fileName)}${suffix}`,
+        format
+      )
       if (res.canceled) return
       if (res.ok) {
         showToast(`已导出 ${res.fileName}`)
@@ -536,7 +561,7 @@ export default function App() {
         showToast(res.error || '导出失败')
       }
     },
-    [fileName, showToast]
+    [fileName, showToast, viewMode]
   )
 
   // Resizable split divider drag handler
@@ -626,13 +651,30 @@ export default function App() {
         action: () => handleViewModeChange('mindmap')
       },
       {
+        id: 'view-flowchart',
+        group: '视图与布局',
+        title: '切换到可视化流程图模式',
+        shortcut: `${modKey}3`,
+        icon: <Workflow className="w-3.5 h-3.5" />,
+        keywords: 'flowchart mermaid 流程图 架构图',
+        action: () => handleViewModeChange('flowchart')
+      },
+      {
         id: 'view-split',
         group: '视图与布局',
         title: '切换到双栏联动模式',
-        shortcut: `${modKey}3`,
+        shortcut: `${modKey}4`,
         icon: <Columns2 className="w-3.5 h-3.5" />,
         keywords: 'split 分屏 联动',
         action: () => handleViewModeChange('split')
+      },
+      {
+        id: 'toggle-live-preview',
+        group: '视图与布局',
+        title: livePreview ? '关闭 Markdown 实时排版（显示源码符号）' : '开启 Markdown 实时排版（类 Obsidian）',
+        icon: <Sparkles className="w-3.5 h-3.5" />,
+        keywords: 'live preview wysiwyg 实时排版',
+        action: handleToggleLivePreview
       },
       {
         id: 'toggle-focus',
@@ -731,18 +773,18 @@ export default function App() {
             {
               id: 'export-png',
               group: '文件操作',
-              title: '导出思维导图为 PNG 图片',
+              title: viewMode === 'flowchart' ? '导出流程图为 PNG 图片' : '导出思维导图为 PNG 图片',
               icon: <Download className="w-3.5 h-3.5" />,
               keywords: 'export png 图片',
-              action: () => void handleExportMindMap('png')
+              action: () => void handleExportDiagram('png')
             },
             {
               id: 'export-svg',
               group: '文件操作',
-              title: '导出思维导图为 SVG 矢量图',
+              title: viewMode === 'flowchart' ? '导出流程图为 SVG 矢量图' : '导出思维导图为 SVG 矢量图',
               icon: <Download className="w-3.5 h-3.5" />,
               keywords: 'export svg 矢量',
-              action: () => void handleExportMindMap('svg')
+              action: () => void handleExportDiagram('svg')
             }
           ]
         : []),
@@ -770,15 +812,17 @@ export default function App() {
     return [...base, ...recentItems]
   }, [
     focusMode,
-    handleExportMindMap,
+    handleExportDiagram,
     handleNewFile,
     handleOpenFileDialog,
     handleSave,
     handleSaveAs,
     handleToggleFocusMode,
+    handleToggleLivePreview,
     handleToggleTheme,
     handleViewModeChange,
     isMac,
+    livePreview,
     modKey,
     openFileByPath,
     recentFiles,
@@ -832,6 +876,7 @@ export default function App() {
         <ActionBar
           viewMode={viewMode}
           markdownSubMode={markdownSubMode}
+          livePreview={livePreview}
           mindMapDirection={mindMapDirection}
           autoSave={autoSave}
           recentFiles={recentFiles}
@@ -850,6 +895,7 @@ export default function App() {
             setAutoSave(next)
             window.paijieAPI.updateSettings({ autoSave: next })
           }}
+          onToggleLivePreview={handleToggleLivePreview}
           onMarkdownSubModeChange={(sub: MarkdownSubMode) => {
             setMarkdownSubMode(sub)
             window.paijieAPI.updateSettings({ markdownSubMode: sub })
@@ -859,7 +905,7 @@ export default function App() {
             setMindMapDirection(dir)
             window.paijieAPI.updateSettings({ mindMapDirection: dir })
           }}
-          onExportMindMap={(fmt) => void handleExportMindMap(fmt)}
+          onExportDiagram={(fmt) => void handleExportDiagram(fmt)}
         />
       )}
 
@@ -903,9 +949,11 @@ export default function App() {
             value={content}
             onChange={updateContent}
             subMode={markdownSubMode}
+            livePreview={livePreview}
             theme={theme}
             surfaceAlpha={effectiveBgAlpha}
             onOpenExternal={(url) => void window.paijieAPI.openExternal(url)}
+            onOpenFlowchart={() => handleViewModeChange('flowchart')}
           />
         )}
 
@@ -921,6 +969,16 @@ export default function App() {
           />
         )}
 
+        {viewMode === 'flowchart' && (
+          <FlowchartView
+            ref={flowchartRef}
+            markdown={content}
+            theme={theme}
+            surfaceAlpha={effectiveBgAlpha}
+            onMarkdownChange={updateContent}
+          />
+        )}
+
         {viewMode === 'split' && (
           <div ref={splitContainerRef} className="flex h-full w-full min-h-0">
             <div style={{ width: `${splitRatio}%` }} className="min-w-[220px] h-full shrink-0">
@@ -929,9 +987,11 @@ export default function App() {
                 value={content}
                 onChange={updateContent}
                 subMode="edit"
+                livePreview={livePreview}
                 theme={theme}
                 surfaceAlpha={effectiveBgAlpha}
                 onOpenExternal={(url) => void window.paijieAPI.openExternal(url)}
+                onOpenFlowchart={() => handleViewModeChange('flowchart')}
               />
             </div>
             {/* Draggable split resizer handle */}
